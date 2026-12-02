@@ -17,6 +17,10 @@ class AlphabeticalDirectory:
         pass
         
     def normalization(self, word):
+        if not isinstance(word, str):
+            raise TypeError("word must be a str")
+        if word == "":
+            raise ValueError("word cannot be empty")
         word = unicodedata.normalize("NFC", word)
         return word
     
