@@ -1,92 +1,85 @@
+import argparse
 import unicodedata
+
+from hash_index import HashIndex
 from storage import Storage
-from hash_index import HashIndex, normalize
+
+
+def _prepare(word):
+    if not isinstance(word, str):
+        raise TypeError("word must be a str")
+    if word == "":
+        raise ValueError("word cannot be empty")
+    return unicodedata.normalize("NFC", word)
+
 
 class AlphabeticalDirectory:
-    def __init__(self, filename:str = "data.log", use_index:bool =True):
-        self.use_index =use_index
-        self.storage =Storage(filename)
-        #only if use index is true
-        if self.use_index:
-            self.index = HashIndex()
+    def __init__(self, filename="data.log", use_index=True):
+        self.storage = Storage(filename)
+        self.index = HashIndex() if use_index else None
+        if self.index is not None:
             self.index.rebuild(self.storage.records())
-        else:
-            self.index = None
-        
-    def close(self):
-        pass
-        
-    def normalization(self, word):
-        if not isinstance(word, str):
-            raise TypeError("word must be a str")
-        if word == "":
-            raise ValueError("word cannot be empty")
-        word = unicodedata.normalize("NFC", word)
-        return word
-    
 
-    def insert(self, word: str)-> int:
-        word = self.normalization(word)
-        if self.use_index:
-            existing = self.index.find(word, case_sensitive=True)
-            if existing:
-                return existing[0]
-        else:
-            existing = None
-            for offset, rec_word, deleted in self.storage.records():
-                if rec_word == word:
-                    existing = None if deleted else offset
-            if existing is not None:   
-                return existing
+    def _get_index(self):
+        if self.index is not None:
+            return self.index
+        idx = HashIndex()
+        idx.rebuild(self.storage.records())
+        return idx
+
+    def insert(self, word):
+        word = _prepare(word)
+        existing = self._get_index().find(word, case_sensitive=True)
+        if existing:
+            return existing[0]
 
         offset = self.storage.append(word)
-        if self.use_index:
+        if self.index is not None:
             self.index.add(word, offset)
         return offset
 
-    def search(self, word: str, case_sensitive: bool = False) -> list[int]:#ToDo:Fragment code
-        word = self.normalization(word)
-        
-        # Index on = O(1):
-        if self.use_index:
-            return self.index.find(word, case_sensitive=case_sensitive)
-        # Index of = O(n):
-        active_words = {}  
-        
-        for offset, rec_word, deleted in self.storage.records():
-            if deleted:
-                active_words.pop(rec_word, None)
-            else:
-                active_words[rec_word] = offset
-                
-       
-        results = []
-        for active_word, offset in active_words.items():
-            if case_sensitive:
-                if active_word == word:
-                    results.append(offset)
-            else:
-                
-                if normalize(active_word) == normalize(word):
-                    results.append(offset)
-        
-        return sorted(results)
- 
-                
+    def search(self, word, case_sensitive=False):
+        word = _prepare(word)
+        return self._get_index().find(word, case_sensitive=case_sensitive)
 
     def delete(self, word):
-        word = self.normalization(word)
-        if self.use_index:
-            if not self.index.find(word, case_sensitive=True): 
-                return False
-        else:
-            # if not index manual search
-            is_active = False
-            for offset, rec_word, is_deleted in self.storage.records():
-                if rec_word == word:
-                    is_active = not is_deleted
-            if not is_active:
-                return False
+        word = _prepare(word)
+        if not self._get_index().find(word, case_sensitive=True):
+            return False
+
+        self.storage.append(word, deleted=True)
+        if self.index is not None:
+            self.index.remove(word)
+        return True
+
+    def close(self):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Lightweight persistent string database.")
+    parser.add_argument("action", choices=["insert", "search", "delete"], help="Operation to perform")
+    parser.add_argument("word", help="Target string")
+    parser.add_argument("--db", default="data.log", help="Database file path (default: data.log)")
+    parser.add_argument("-c", "--case-sensitive", action="store_true", help="Exact match search")
+    parser.add_argument("--no-cache", action="store_true", help="Disable the in-memory hash index")
+    args = parser.parse_args()
+
+    db = AlphabeticalDirectory(args.db, use_index=not args.no_cache)
+    try:
+        if args.action == "insert":
+            print(db.insert(args.word))
+        elif args.action == "search":
+            offsets = db.search(args.word, case_sensitive=args.case_sensitive)
+            if not offsets:
+                print("Not found.")
+            for offset in offsets:
+                print(f"{offset}: {db.storage.read(offset)}")
+        elif args.action == "delete":
+            print("Deleted." if db.delete(args.word) else "Not found.")
+    finally:
+        db.close()
+
 
         
         self.storage.append(word, deleted=True)
@@ -97,5 +90,5 @@ class AlphabeticalDirectory:
             
         return True
 if __name__ == "__main__":
-    print("Word deleted.")
+    main()
 
