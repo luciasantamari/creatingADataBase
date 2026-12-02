@@ -6,7 +6,7 @@ The goal of this project is to develop a lightweight, persistent database for **
 
 The database should be simple to use, efficient for basic operations, and eventually capable of accessing stored data without loading every record into memory.
 
-The **first iteration** provides an alphabetical directory with string insertion, searching, deletion, and JSON-based persistence. A **second iteration, in progress,** introduces an append-only log file and an in-memory hash index with file offsets. Both modules are merged, but `bbdd.py` does not use them yet. More advanced features may be implemented in later phases.
+The **first iteration** was an alphabetical directory with 26 in-memory buckets and a JSON file. The **E1 delivery** (tag `v1.0`) replaces it with an append-only log (`storage.py`) and an in-memory hash index (`hash_index.py`), both used by `bbdd.py`. **Phase 2** (E2, tag `v2.0.0`) splits the log into segments and merges them.
 
 ### Main Objectives
 
@@ -16,7 +16,47 @@ The **first iteration** provides an alphabetical directory with string insertion
 - Keep the architecture simple and modular.
 - Ensure reliability through automated testing.
 
-## 2. Product Backlog
+## 2. Usage
+
+The database is a Python class. There is no command-line interface yet.
+
+```python
+from bbdd import AlphabeticalDirectory
+
+db = AlphabeticalDirectory("data.log")   # creates the file on the first write
+
+offset = db.insert("canción")            # byte offset of the record in data.log
+db.insert("Boat")
+db.insert("boat")
+
+db.search("CANCION")                     # [offset]: ignores case and accents
+db.search("BOAT")                        # two offsets, lowest first
+db.search("Boat", case_sensitive=True)   # exact match only: one offset
+db.search("missing")                     # []
+
+db.delete("boat")                        # True: exact string only, "Boat" stays
+db.delete("boat")                        # False: no longer stored
+db.close()
+```
+
+| Method | Returns | Notes |
+|---|---|---|
+| `AlphabeticalDirectory(filename="data.log", use_index=True)` | — | Rebuilds the index by reading the whole log. With `use_index=False` there is no index and every operation scans the log (O(n)), to compare with the indexed mode (O(1)). |
+| `insert(word)` | `int` | Byte offset of the record. Inserting a string that is already stored writes nothing and returns its existing offset. |
+| `search(word, case_sensitive=False)` | `list[int]` | Offsets of every matching string, lowest first, or `[]`. By default case and accents are ignored, but `ñ` is not: `search("ano")` does not find `"año"`. |
+| `delete(word)` | `bool` | `True` if the exact string was stored and a deletion marker was appended. `False` otherwise, and nothing is written. |
+| `close()` | `None` | Currently does nothing: every write opens and closes the file. |
+
+**Rules for the stored strings (system requirements):**
+
+- Any UTF-8 text is accepted. Strings are stored in Unicode NFC form, so the two ways of writing `"canción"` are the same string.
+- Strings are case-sensitive: `"Boat"` and `"boat"` are two different strings.
+- A non-string raises `TypeError`. An empty string raises `ValueError`. Neither writes anything.
+- A malformed record in the log, such as a final line cut by a power failure, raises `ValueError` with its byte offset when the database opens (with `use_index=False`, at the first operation that reads it). The database does not repair it (see US-09 and `TECH_DEBT.md`).
+
+**File format:** one JSON object per line, in UTF-8: `{"word": "boat", "deleted": false}`. A deletion appends `{"word": "boat", "deleted": true}`; earlier lines are never changed.
+
+## 3. Product Backlog
 
 User stories are written with the INVEST principles in mind and prioritized using the MoSCoW method.
 
@@ -27,30 +67,31 @@ Story points are preliminary estimates and should be validated by the developmen
 | Status | Meaning |
 |---|---|
 | **DONE** | Implemented, verified against all acceptance criteria, reviewed, and merged. |
+| **CRITERIA MET** | Every acceptance criterion passes on `main`, but the change has no recorded review, so it is not DONE. |
 | **PARTIAL** | Basic functionality exists, but at least one acceptance criterion is not yet met. |
 | **IN PROGRESS** | Work has begun, but the feature is not ready for acceptance. |
 | **PLANNED** | Agreed upon but not started. |
 | **BLOCKED** | Cannot proceed until another task or decision is completed. |
 | **OUT OF SCOPE (E1)** | Intentionally excluded from the initial delivery; not necessarily excluded from the project. |
 
-> **Important:** A method existing in the code does not make a story DONE. Status is based on its complete acceptance criteria. The six existing tests pass locally and in GitHub Actions, but they test the Iteration 1 alphabetical implementation. A passing CI run does not mean the append-only storage engine has been implemented or tested. `storage.py` (PRs #11 and #12) and `hash_index.py` (PR #10) are merged into `main`, but `bbdd.py` does not use them yet, so the stories below keep their status. `storage.py` was checked by hand against valid and corrupt records and has no pytest tests yet. `hash_index.py` has seven tests in `test_hash_index.py`, which pass locally but are not run by CI yet. None of these three pull requests has a recorded review on GitHub.
+> **Important:** Status is based on the complete acceptance criteria, checked against tag `v1.0` (`ffdb205`): 86 tests in `tests.py`, `test_storage.py` and `test_hash_index.py`, all run by CI. No pull request merged so far has a review recorded on GitHub, so under our Definition of Done no story is DONE yet.
 
 | ID | User Story | Priority | Story Points | Development Status | Current State |
 |---|---|---|---:|---|---|
-| US-01 | As a user, I want to store a string so that I can access it later. | Must | 3 | **PARTIAL** | `insert(word)` works with the in-memory alphabetical buckets, but writes the entire JSON file rather than appending a record. `Storage.append()` in `storage.py` already appends a record and returns its byte offset, but `bbdd.py` does not call it yet. |
-| US-02 | As a user, I want to find a stored string so that I can check whether it exists. | Must | 3 | **PARTIAL** | `search(word)` checks the relevant alphabetical bucket, not a disk-offset hash index. `HashIndex` in `hash_index.py` implements that lookup, but `bbdd.py` does not call it yet. |
-| US-03 | As a user, I want to delete a stored string so that it is no longer available. | Must | 3 | **PARTIAL** | `delete(word)` removes a string and rewrites JSON; there are no deletion markers in `bbdd.py` yet. `Storage.append(word, deleted=True)` can write a deletion marker, but `bbdd.py` does not call it yet. |
-| US-04 | As a user, I want my strings to remain available after restarting the application so that they are not lost. | Must | 5 | **PARTIAL** | JSON persistence exists, but `bbdd.py` does not reconstruct an index at startup. `Storage.records()` can replay the log and `HashIndex.rebuild()` can consume it, but `bbdd.py` does not call them yet. |
-| US-05 | As a developer, I want automated unit tests so that I can verify database operations. | Must | 3 | **IN PROGRESS** | `tests.py` imports `AlphabeticalDirectory` from `bbdd.py` and all six tests pass (insertion, search, deletion, collisions, duplicates, persistence). They still assert the old bucket positions and read `directory.table`, so they must be rewritten against the public interface for Iteration 2. `test_hash_index.py` adds seven index tests that pass locally. `storage.py` has no pytest tests yet. |
-| US-06 | As a developer, I want tests to run automatically on GitHub so that errors are detected before changes are merged. | Must | 2 | **PARTIAL** | `.github/workflows/tests.yml` runs `pytest` on every push and pull request, and the run on commit `a36040f` passed. It only runs `tests.py` (6 of the 13 tests), so `test_hash_index.py` must be added to it. |
-| US-07 | As a user, I want duplicate insertions to have a predictable result so that no duplicate active strings are created. | Should | 2 | **PARTIAL** | The current implementation avoids duplicates in memory; this must be retained and tested with the new storage engine. |
-| US-08 | As a user, I want invalid inputs to be handled predictably so that incorrect operations do not corrupt the database. | Should | 3 | **PARTIAL** | Agreed policy (see `TASKS.md` §2): inserts are case-sensitive, accept UTF-8 and are stored in NFC form; search ignores case and accents (but not `ñ`) unless `-c` is given; empty strings and non-strings are rejected. Only the storage layer applies it so far: `Storage.append()` rejects non-string words (`TypeError`), empty words (`ValueError`) and non-boolean `deleted` (`TypeError`), and stores words in NFC form, and reading a corrupt record raises `ValueError` with its byte offset. NFC conversion before using the index, the case/accent-insensitive search and validation in `bbdd.py` are not implemented. |
-| US-09 | As a user, I want the database to recover from an incomplete final record so that an interrupted write does not prevent startup. | Should | 5 | **PLANNED** | Incomplete-write recovery is not implemented. |
-| US-10 | As a user, I want obsolete records to be compacted so that disk space is not unnecessarily wasted. | Could | 8 | **PLANNED** | Compaction is deferred until append-only storage exists. |
+| US-01 | As a user, I want to store a string so that I can access it later. | Must | 3 | **CRITERIA MET** | `insert()` appends a record with `Storage.append()`, adds its offset to the index and returns it. |
+| US-02 | As a user, I want to find a stored string so that I can check whether it exists. | Must | 3 | **CRITERIA MET** | `search()` uses the hash index. `test_index_reads_zero_records_vs_scan_reads_n` shows 0 records read with the index and N without it. There is no `-c` command-line flag yet; `case_sensitive=True` does the same. |
+| US-03 | As a user, I want to delete a stored string so that it is no longer available. | Must | 3 | **CRITERIA MET** | `delete()` appends a deletion marker and removes the string from the index; `test_deletion_persists_after_restart` covers the restart. |
+| US-04 | As a user, I want my strings to remain available after restarting the application so that they are not lost. | Must | 5 | **CRITERIA MET** | Opening the database replays the log with `HashIndex.rebuild(storage.records())`. |
+| US-05 | As a developer, I want automated unit tests so that I can verify database operations. | Must | 3 | **CRITERIA MET** | 86 pytest tests. The database tests in `tests.py` run in both the indexed and the sequential mode. |
+| US-06 | As a developer, I want tests to run automatically on GitHub so that errors are detected before changes are merged. | Must | 2 | **CRITERIA MET** | `.github/workflows/tests.yml` runs the three test files on every push and pull request. |
+| US-07 | As a user, I want duplicate insertions to have a predictable result so that no duplicate active strings are created. | Should | 2 | **PARTIAL** | A duplicate insert returns the existing offset and writes nothing (`test_duplicate_does_not_append`). The same holds after a restart, but only checked by hand: no test covers it yet. |
+| US-08 | As a user, I want invalid inputs to be handled predictably so that incorrect operations do not corrupt the database. | Should | 3 | **CRITERIA MET** | `insert`, `search` and `delete` reject non-strings (`TypeError`) and empty strings (`ValueError`) without writing; Unicode is stored in NFC. |
+| US-09 | As a user, I want the database to recover from an incomplete final record so that an interrupted write does not prevent startup. | Should | 5 | **PLANNED** | An incomplete final record is detected (`ValueError` with its offset), but not repaired: the database does not open until the line is removed by hand. |
+| US-10 | As a user, I want obsolete records to be compacted so that disk space is not unnecessarily wasted. | Could | 8 | **PLANNED** | Part of phase 2: segments and merging (section 7). |
 | US-11 | As a user, I want an ordered index using a B+ tree so that I can efficiently search strings within a range. | Won't (E1) | 13 | **OUT OF SCOPE (E1)** | An in-memory hash index is planned first. |
 | US-12 | As a user, I want to execute SQL-like queries so that I can interact with the database using a query language. | Won't (E1) | 13 | **OUT OF SCOPE (E1)** | Not included in the initial delivery. |
 
-## 3. Acceptance Criteria
+## 4. Acceptance Criteria
 
 ### US-01 — Store Strings
 - The database accepts a valid text string.
@@ -120,7 +161,7 @@ Story points are preliminary estimates and should be validated by the developmen
 - Supported commands produce the same results as the underlying database operations.
 - Invalid commands produce understandable errors.
 
-## 4. Priority Summary
+## 5. Priority Summary
 
 | Priority | Stories | Story Points |
 |---|---|---:|
@@ -130,54 +171,74 @@ Story points are preliminary estimates and should be validated by the developmen
 | Won't Have (E1) | US-11 to US-12 | 26 |
 | **Total** | **12 stories** | **63** |
 
-Must-have stories account for approximately **30% of the total estimated story points**, based on preliminary estimates. This percentage does not mean that 30% of the work is complete.
-
 The Won't Have category refers to the first delivery, not necessarily the entire project.
 
-## 5. Development Progress
+## 6. E1 Delivery — `v1.0`
 
-### Iteration 1 — Basic Alphabetical Directory
+**Deadline:** November 3, 2026. **Delivered:** tag `v1.0` on commit `ffdb205`, created on December 2, 2026, with CI passing.
 
-**Current implementation:** `bbdd.py` uses 26 alphabetical buckets in memory, saves them as JSON, and supports the public operations `insert(word)`, `search(word)`, and `delete(word)`.
+### Points and velocity
 
-**Implemented in the initial prototype:**
-- String insertion and duplicate checks.
-- String lookup within the bucket selected by the first character.
-- String deletion.
-- Saving/loading the directory as JSON.
-- Six pytest tests in `tests.py`, passing locally and in CI.
-- GitHub Actions workflow (`.github/workflows/tests.yml`) running the tests on every push and pull request.
-- A first benchmark script in `benchmarks/compare.py`.
+| | Story points |
+|---|---:|
+| Planned for E1 (Must and Should, US-01 to US-09) | 29 |
+| Acceptance criteria met at `v1.0` (US-01 to US-06 and US-08) | 22 |
+| DONE under our Definition of Done (requires a recorded review) | 0 |
 
-**Fixes completed before parallel development:**
-- `tests.py` now imports from `bbdd` instead of the nonexistent `directory` module.
-- `close()` no longer references the undefined `self.db` attribute. It is currently a no-op because every write uses a `with` block that closes the file.
+E1 was one iteration. **TODO (team):** choose which completed figure is our velocity and write it here. With 22 points, phase 2 needs `phase 2 points ÷ 22` iterations of the same length.
 
-**Known limitations:**
-- The entire database is loaded into RAM.
-- Insertions and deletions rewrite the entire JSON file.
-- Lookups are linear within each bucket.
-- Empty strings and strings not starting with a letter are not validated (the bucket index can be out of range).
-- `benchmarks/compare.py` labels the current `AlphabeticalDirectory` as "Append-only", but it still rewrites JSON. The label must be fixed, or the comparison deferred until the new engine exists.
+### Roles
 
-### Iteration 2 — Storage and Indexing Improvements (In Progress)
+**TODO (team):** fill in. Roles change at every delivery.
 
-- Implement an append-only storage layer (`storage.py`) with byte offsets, using one JSON record per line in a new `data.log` file. *(Merged in PR #11 with validation of corrupt records, and in PR #12 with NFC conversion when appending; pytest tests are pending. `bbdd.py` must also convert words to NFC before passing them to the index.)*
-- Replace the 26-bucket structure with an in-memory dictionary mapping strings to offsets (`hash_index.py`). *(Module and its tests merged in PR #10; `bbdd.py` still uses the buckets.)*
-- Rebuild the index by replaying the storage log when opening the database. *(`HashIndex.rebuild()` exists; `bbdd.py` does not call it yet.)*
-- Preserve the simple string-only public API. `insert()` will return the record's byte offset instead of a bucket position, `search()` a list of offsets (`[]` when nothing matches, instead of `-1`), and `delete()` `True`/`False`. `delete()` matches the exact string only.
-- Make search case- and accent-insensitive by default (keeping `ñ` distinct), with a `-c` flag for exact search.
-- Add a command-line interface with `argparse`.
-- Add a flag to disable the index (`use_index=False` / `--no-cache`), so that a sequential O(n) scan can be compared with the O(1) indexed search.
-- Rewrite and extend the pytest suite against the public interface, including persistence and deletion-after-restart tests.
-- ~~Configure GitHub Actions for continuous integration.~~ Done in Iteration 1.
-- Measure insertion and search performance against Iteration 1.
+| Role | E1 | E2 |
+|---|---|---|
+| Product owner | | |
+| Scrum Master | | |
+| Developers | | |
 
-The agreed module interfaces, record format and allowed modules are in `TASKS.md` §2.
+### Experiment: log size and index rebuild time
 
-> A feature moves to **DONE** only when its acceptance criteria pass, tests have been verified, and the change has been reviewed and merged.
+A string database has no update operation, so the closest equivalent of "one key written a million times" is inserting and deleting the same word: each pair appends two records.
 
-## 6. Definition of Done
+| Writes | Records in the log | Log size | Write time | Index rebuild time |
+|---:|---:|---:|---:|---:|
+| 1,000,001 | 1,000,001 | 38,500,039 bytes (38.5 MB) | 90.1 s | 2.58 s |
+
+Measured once on tag `v1.0`, Python 3.13.2 on Windows, with the index enabled. The script inserts and deletes `"language"` 500,000 times, inserts it once more, and then opens the database again; the rebuild time is that opening. Only the last record, 39 bytes, is live: the other 38.5 MB are obsolete, which is what segments and merging (phase 2) remove.
+
+## 7. Phase 2 — E2 (`v2.0.0`, due December 15, 2026)
+
+### System requirements
+
+**TODO (team):** agree on these proposals before writing the code, then remove this line.
+
+- **Segments.** The log is split into files named `segment-000001.log`, `segment-000002.log`, … numbered upwards and never renamed. Only the newest segment, the active one, receives writes. When it reaches **1 MiB** (proposal; configurable as `max_segment_bytes`), it is closed and never modified again.
+- **Index.** Each entry stores the segment name and the byte offset of the record.
+- **Merge rule (generations).** A newly closed segment has generation 0. Whenever the two newest closed segments have the same generation, they are merged into one segment of the next generation. The result keeps the last record of each string, in write order.
+- **Merged file names.** A merged segment is named after the range it replaces, for example `segment-000003-000004.log`.
+- **Safe merge.** Write the result to a temporary file and `fsync` it; rename it with `os.replace` to its range name; delete the merged segments. At startup, delete temporary files and any segment covered by a range.
+- **Deletion markers.** A merge removes a deletion marker only if it includes the oldest segment; otherwise the marker is copied, so the deleted string cannot come back after a restart.
+- **Open decision:** whether to move to key-value pairs, as the client asks in issue #14. It changes the record format, so it must be decided before segments are written.
+
+### Methodology
+
+We use **Scrum**: one product backlog ordered with MoSCoW, sprints of fixed length, and the product owner, Scrum Master and developer responsibilities, rotated at each delivery. Branches follow GitHub Flow (see `CONTRIBUTING.md`).
+
+**TODO (team):** confirm the sprint length. Proposal: one week, from class to class.
+
+| Question | Our answer |
+|---|---|
+| Do the requirements change? | Yes. Each session adds parts to the database, and our client team asks for changes such as key-value pairs (#14). Short sprints let us adjust every week. |
+| How much does a failure cost? | Little: losing data costs us time and marks, not money or lives. We do not need a planned V-model or formal methods. |
+| How many teams are there? | One team of four people, so plain Scrum is enough; there is nothing to coordinate across teams. |
+| Is there an external supervisor? | The professor reviews each delivery through its tag, issues and pull requests. We keep every change traceable: one issue per story, one pull request per change, and a changelog generated by release-please. |
+
+### Delivery data
+
+From E2 on, every delivery records its estimated and completed points and its roles in this README, reports each defect as an issue labelled `defect` and `phase-2`, each requirement change as an issue labelled `requirement-change`, and keeps `TECH_DEBT.md` up to date.
+
+## 8. Definition of Done
 
 A user story is complete when:
 
@@ -188,33 +249,15 @@ A user story is complete when:
 5. Changes have been merged into `main` through a pull request.
 6. Documentation has been updated where necessary.
 
-## 7. Initial Delivery — E1
-
-**Deadline: November 3, 2026**
-
-The delivery is the Git tag `v1.0`, created on `main` once the E1 deliverables are merged and CI passes. It has not been created yet, because `bbdd.py` does not use the new modules.
-
-Target deliverables:
-- Validated and prioritized product backlog.
-- Documented story point estimates.
-- Functional append-only string storage with `insert`, `search`, and `delete`.
-- Automatic in-memory hash index reconstruction on startup.
-- Unit tests using `pytest`.
-- Working GitHub Actions workflow.
-
-Advanced indexing, compaction, and query-language support are deferred until later phases.
-
-## 8. Technical Constraints
+## 9. Technical Constraints
 
 - **Programming language:** Python 3.
 - **Stored data:** Text strings only in the current scope.
-- **Current storage:** JSON file rewritten on changes.
-- **Planned storage:** Local append-only file (`data.log`, JSON Lines, opened in binary mode so offsets are byte positions). The `Storage` class exists in `storage.py`; integration into `bbdd.py` is pending.
-- **Current indexing:** 26 alphabetical buckets in memory.
-- **Planned indexing:** In-memory dictionary mapping strings to byte offsets. The `HashIndex` class exists in `hash_index.py`; integration into `bbdd.py` is pending.
+- **Storage:** Local append-only file (`data.log`, JSON Lines, opened in binary mode so offsets are byte positions).
+- **Indexing:** In-memory dictionary keyed by the normalized string (lowercase, accents removed, `ñ` kept), mapping each exact string to its byte offset.
 - **Testing:** pytest.
 - **Version control:** Git and GitHub.
-- **Continuous integration:** GitHub Actions (implemented; Python 3.12, runs `tests.py` on every push and pull request).
-- **External dependencies:** Minimized wherever possible.
+- **Continuous integration:** GitHub Actions (Python 3.12, runs the three test files on every push and pull request).
+- **External dependencies:** Only Python's standard library in the database code; pytest for the tests.
 
 This is an educational project. Simplicity, correctness, maintainability, and measured performance take priority over unnecessary features.
