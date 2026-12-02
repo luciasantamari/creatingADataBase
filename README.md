@@ -211,15 +211,19 @@ Measured once on tag `v1.0`, Python 3.13.2 on Windows, with the index enabled. T
 
 ### System requirements
 
-**TODO (team):** agree on these proposals before writing the code, then remove this line.
+Agreed by the team on December 2, 2026. The work is split by person in `TASKS.md`.
 
-- **Segments.** The log is split into files named `segment-000001.log`, `segment-000002.log`, … numbered upwards and never renamed. Only the newest segment, the active one, receives writes. When it reaches **1 MiB** (proposal; configurable as `max_segment_bytes`), it is closed and never modified again.
-- **Index.** Each entry stores the segment name and the byte offset of the record.
-- **Merge rule (generations).** A newly closed segment has generation 0. Whenever the two newest closed segments have the same generation, they are merged into one segment of the next generation. The result keeps the last record of each string, in write order.
+- **Segments.** The `filename` given to the database (`data.log` by default) becomes a folder. The log is split into files inside it named `segment-000001.log`, `segment-000002.log`, … numbered upwards and never renamed. Only the newest segment, the active one, receives writes.
+- **Maximum segment size: 1 MiB** (1,048,576 bytes), configurable as `max_segment_bytes`. A segment is closed after the write that makes it reach or exceed that size, and is never modified again. The next write starts the next number.
+- **Offsets.** `insert()` and `search()` still return one integer per record, which packs the segment number and the byte offset inside the segment: `(segment_number - 1) << 32 | offset_in_segment`. The first record is still offset `0`, and offsets still grow in write order. A merge moves records, so an offset returned before a merge can change after it; `search()` always returns the current ones.
+- **Index.** `HashIndex` keeps storing those integers, so its interface does not change. After a merge, the index is rebuilt from the segments.
+- **Reading.** `get`/`search` find the segment from the high bits of the offset, including closed and merged segments. Rebuilding the index reads the segments from oldest to newest, so later records win.
+- **Merge rule (generations).** A newly closed segment has generation 0; a merged segment that covers 2ᵍ original segments has generation g. Whenever the two newest closed segments have the same generation, they are merged into one segment of the next generation, and the check repeats. The result keeps the last record of each string, in write order.
 - **Merged file names.** A merged segment is named after the range it replaces, for example `segment-000003-000004.log`.
 - **Safe merge.** Write the result to a temporary file and `fsync` it; rename it with `os.replace` to its range name; delete the merged segments. At startup, delete temporary files and any segment covered by a range.
 - **Deletion markers.** A merge removes a deletion marker only if it includes the oldest segment; otherwise the marker is copied, so the deleted string cannot come back after a restart.
-- **Open decision:** whether to move to key-value pairs, as the client asks in issue #14. It changes the record format, so it must be decided before segments are written.
+- **Optional: sorted segments** (S10). An in-memory table and a sparse index, built beside the mandatory segments and used only when the database is opened with `sorted_segments=True` (default `False`). How it returns offsets for strings not yet written to a segment is still to be agreed (`TASKS.md`, task O5).
+- **Open decision:** whether to move to key-value pairs, as the client asks in issue #14. Segments do not depend on it: each segment is a `Storage` file, so key-value pairs would only change the record format inside `storage.py`.
 
 ### Methodology
 

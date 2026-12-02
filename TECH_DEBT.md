@@ -55,20 +55,17 @@ Fix costs are story points, estimated by whoever wrote the entry. **TODO (team):
 - **Interest:** every change to the index has to keep the two levels of the dictionary, and the tests for it. The professor questioned it in issue #20.
 - **Fix:** decide in issue #20 whether to keep it. If not, the index becomes a plain dictionary from string to offset. 2 points.
 
-### TD-08 — Two documents track the same status
-- **Shortcut:** `TASKS.md` and `README.md` both describe what is implemented.
-- **Where:** `TASKS.md`, sections 1, 3 and 6; `README.md`, sections 3 and 6.
-- **Why:** `TASKS.md` was written to split the work before the code existed.
-- **Interest:** they drift apart; `TASKS.md` still describes the state before the integration.
-- **Fix:** keep the status only in `README.md`, and reduce `TASKS.md` to the agreed interfaces and team decisions. 1 point.
-
-### TD-09 — Leftover entry point
-- **Shortcut:** running `python bbdd.py` only prints `Word deleted.`.
-- **Where:** `bbdd.py`, the `if __name__ == "__main__":` block.
-- **Why:** left over from testing.
-- **Interest:** it suggests a command-line interface that does not exist.
-- **Fix:** remove it, or replace it with the planned `argparse` interface. 1 point.
+### TD-10 — The whole index is rebuilt after every merge
+- **Shortcut:** when `SegmentedStorage.merge()` merges segments, `bbdd.py` rebuilds the index by reading every segment again, instead of updating only the offsets that moved.
+- **Where:** `bbdd.py`, after each write (planned in `TASKS.md`, task L1).
+- **Why:** deliberate, to deliver E2 on time: a merge moves records, and a full rebuild is the simplest correct way to follow them.
+- **Interest:** the write that triggers a merge pays a full rebuild, which grows with the size of the database (2.6 s for 38.5 MB in the E1 experiment, although merged segments are much smaller).
+- **Fix:** have `merge()` return the new offset of each live record, and update only those entries in the index. 3 points.
 
 ## Paid
 
-Nothing yet.
+### TD-08 — Two documents track the same status
+- **Paid by:** the pull request that rewrote `TASKS.md` for phase 2. The status now lives only in `README.md`; `TASKS.md` keeps the work split, the interfaces and the team decisions.
+
+### TD-09 — Leftover entry point
+- **Paid by:** PR #21, which replaced the `print("Word deleted.")` block with the `argparse` command-line interface. The merge left lines from the old `delete()` at the end of `main()`; removing them is part of `TASKS.md`, task L1.
