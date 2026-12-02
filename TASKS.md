@@ -1,358 +1,131 @@
-# Team Task Allocation — Creating a Database
+# Team Task Allocation — Phase 2 (E2)
 
 **Repository:** https://github.com/luciasantamari/creatingADataBase  
-**Branch:** `main`  
-**Current iteration:** E1 — basic persistent string database  
+**Delivery:** tag `v2.0.0`, created by release-please, on Tuesday, December 15, 2026  
 **Team:** Miguel, Hugo, Lucía, Miguelchi
 
-## 1. Starting Point
+The E1 allocation is in this file at tag `v1.0`. The system requirements for phase 2 (1 MiB segments, offsets, generation rule, safe merge) are in `README.md`, section 7. This file only says who does what, in what order, and how the pieces connect.
 
-The repository currently contains:
+## 1. Who does what
+
+| Person | Piece | Files |
+|---|---|---|
+| **Miguel** | Segments: closing at the maximum size, reading from closed segments, rebuilding the index in order. Then the optional part of S10: sorted segments with an in-memory table and a sparse index | `segments.py`, `test_segments.py`, `sorted_segments.py`, `test_sorted_segments.py` |
+| **Hugo** | Merging: generation rule, range names, safe merge, cleanup at startup | `merge.py`, `test_merge.py`, then `SegmentedStorage.merge()` in `segments.py` |
+| **Lucía** | Integration: `bbdd.py` uses `SegmentedStorage` and rebuilds the index after a merge; release-please | `bbdd.py`, `tests.py` (two size tests), `.github/workflows/release-please.yml` |
+| **Miguelchi** | Tests and CI: tombstone regression test, end-to-end tests, `ruff` and `pytest-cov` in CI | `tests.py`, `.github/workflows/tests.yml` |
+
+Everyone keeps the E1 tests green. No test is deleted or weakened to make CI pass; the only E1 tests that change are the two that measure the size of the single `data.log` file, which no longer exists as a file (task L2).
+
+## 2. Tasks
+
+### Miguel — Segments
+
+- **S1.** `SegmentedStorage` in `segments.py`, with the same interface as `Storage`: `append(word, deleted=False)`, `read(offset)`, `records()` and `records_read`. Each segment is a `Storage` file; `storage.py` does not change.
+- **S2.** Close the active segment after the write that makes it reach `max_segment_bytes`; the next write starts the next number. After a restart, continue in the last segment if it is single and not full.
+- **S3.** Offsets: `(segment_number - 1) << 32 | local_offset`, using the first number of the segment's range. `read()` finds the segment from the offset, including merged ranges.
+- **S4.** `records()` walks the segments from oldest to newest, so `HashIndex.rebuild()` rebuilds the index in order, unchanged.
+- **S5.** `test_segments.py`: first offset is 0, a full segment is closed, reading from closed and active segments, write order across segments, reopening.
+
+**Done when:** the tests in `test_segments.py` pass, and the E1 tests still pass.
+
+### Hugo — Merging
+
+- **H1.** `merge.py` with functions that work on a folder of segments, so they can be written and tested before `segments.py` is finished:
+  - `generation(first, last)`: a range that covers 2ᵍ segments has generation g.
+  - `merge_files(folder, older, newer, keep_tombstones)`: writes the last record of each string, in write order, to a temporary file, `fsync`s it and renames it with `os.replace` to `segment-<first>-<last>.log`; then deletes the two merged segments. A deletion marker is copied when `keep_tombstones` is true, and dropped with its string when it is false.
+  - `cleanup(folder)`: at startup, deletes temporary files and any segment covered by a range.
+- **H2.** After S1–S5 are merged: `SegmentedStorage.merge()` in `segments.py`. While the two newest closed segments have the same generation, merge them; `keep_tombstones` is false only if the merge includes the oldest segment. It returns `True` if it merged anything. Call `cleanup()` when the storage opens.
+- **H3.** `test_merge.py`: the generation rule (closing segment 2 gives `1-2`, closing segment 4 gives `1-4`, closing segment 6 leaves `1-4` and gives `5-6`), the range names, the tombstone rule, and the cleanup.
+
+**Done when:** after ten segments are closed, the folder holds only the ranges the generation rule predicts, and every live string is still readable.
+
+### Lucía — Integration and release
+
+- **L1.** `bbdd.py` uses `SegmentedStorage` instead of `Storage`, with a `max_segment_bytes` parameter (default 1 MiB). After every write, call `storage.merge()`; if it returns `True`, rebuild the index from `storage.records()`. If the lines left over from the old `delete()` are still at the end of `main()`, remove them.
+- **L2.** Change the two tests in `tests.py` that read `data.log`'s file size (`test_duplicate_does_not_append`, `test_unicode_nfc_equivalence`) to add up the sizes of the segments in the folder. Their assertions stay the same.
+- **L3.** release-please (S11, slides 30–31): the workflow file, the "Allow GitHub Actions to create and approve pull requests" setting, and an empty commit with `Release-As: 2.0.0`. Merge its release pull request with "Create a merge commit", not "Squash and merge".
+
+**Done when:** the CLI and all E1 tests work with segments, and release-please has opened its release pull request.
+
+### Miguelchi — Tests and CI
+
+- **T1.** Tombstone regression test (S10, homework 02): insert a word, fill segments so that it is merged, delete it, force a merge that does not include the oldest segment, reopen the database, and check that the word is not found.
+- **T2.** End-to-end tests through `AlphabeticalDirectory` with a tiny `max_segment_bytes`: insert, search, delete and restart across several segments and merges, in both the indexed and the sequential mode.
+- **T3.** CI: add `ruff` (style) and `pytest-cov` (coverage) to `.github/workflows/tests.yml`, and add `test_segments.py`, `test_merge.py` and `test_sorted_segments.py` to the test command.
+
+**Done when:** CI runs all the test files with style and coverage checks, and T1 fails if the tombstone rule is removed from `merge.py`.
+
+### Miguel — Optional: sorted segments (S10)
+
+S10 marks this part as optional, and warns that sorting changes the segment format. So it is built **beside** the mandatory segments, behind a switch, and never blocks E2: with the switch off, nothing that Hugo, Lucía or Miguelchi build changes. Miguel starts it once S1–S5 are merged, except O1, which is agreed first.
+
+- **O1.** Decide with the team, before Hugo writes `merge.py`, how sorted segments coexist with the mandatory ones. Proposal: a separate class `SortedSegmentedStorage` in `sorted_segments.py`, used only when the database is opened with `sorted_segments=True` (default `False`).
+- **O2.** In-memory table (memtable): each write goes first to a log on disk (an E1 `Storage` file) and then to a dictionary. When the dictionary holds `max_entries` strings, it is written to disk as a segment sorted by string, with `fsync`, and the log and the dictionary are emptied. On startup, the log is replayed into the dictionary.
+- **O3.** Sparse index: for each sorted segment, keep in memory one string out of every `sparse_every` records, with its offset. A lookup jumps to the nearest earlier string and reads forward.
+- **O4.** Reads look in the memtable first, then in the sorted segments from newest to oldest.
+- **O5.** Resolve the conflict with the public API: a string that is still in the memtable has no offset on disk yet. Agree with the team what `insert()` and `search()` return in that mode (for example, its offset in the log) and write it in `README.md` as a system requirement.
+- **O6.** `test_sorted_segments.py`: flush when the table is full, sorted order inside a segment, lookups through the sparse index, a deleted string, and recovery of the memtable from the log after a restart.
+
+**Done when:** the tests in `test_sorted_segments.py` pass, and with the switch off every other test still passes.
+
+### Everyone
+
+- Each task is an issue with one person assigned, and each defect found is an issue labelled `defect` and `phase-2`.
+- Every pull request is approved on GitHub by another team member before it is merged (`CONTRIBUTING.md`).
+- Fill in the `TODO (team)` items in `README.md`: E1 velocity, roles, sprint length.
+
+## 3. Order and dependencies
 
 ```text
-creatingADataBase/
-├── .github/
-│   └── workflows/
-│       └── tests.yml   # CI: runs pytest on every push and pull request
-├── benchmarks/
-│   └── compare.py      # First insert/search benchmark
-├── README.md           # Product backlog
-├── TASKS.md            # This file
-├── bbdd.py             # AlphabeticalDirectory implementation
-├── hash_index.py       # HashIndex and normalize(), not used by bbdd.py yet
-├── storage.py          # Append-only Storage, not used by bbdd.py yet
-├── test_hash_index.py  # Index tests (7 passing locally, not run by CI yet)
-└── tests.py            # Existing pytest tests (6 passing)
+S1–S5 (Miguel) ──┬──> H2 (Hugo, merge() in segments.py) ──┬──> T1 (Miguelchi)
+                 │                                         └──> L1 merge step (Lucía)
+H1, H3 (Hugo) ───┘
+S1–S5 (Miguel) ──┬──> L1 without merging, L2 (Lucía)
+                 └──> O2–O6 (Miguel, optional)
+
+O1 (Miguel, with the team) must be agreed before H1.
+H1, H3 (Hugo) and T2–T3 (Miguelchi) can start now.  L3 (Lucía) goes last.
 ```
 
-The public implementation in `bbdd.py` stores **strings only**, with `insert(word)`, `search(word)`, and `delete(word)`. It keeps 26 buckets in memory and rewrites a JSON file when data changes. `storage.py` and `hash_index.py` are merged into `main`, but `bbdd.py` does not use them yet.
+| Date (proposal) | Milestone |
+|---|---|
+| Thu, Dec 3 | O1 agreed. |
+| Sat, Dec 5 | S1–S5 merged. H1 and H3 ready in their branch. |
+| Tue, Dec 8 | H2 merged. L1 and L2 merged. T3 merged. |
+| Thu, Dec 10 | T1 and T2 merged. O2–O6 merged, or left out of E2 if not ready. All `TODO (team)` items filled in. |
+| Fri, Dec 11 – Mon, Dec 14 | L3: release-please opens the release pull request; the team reviews it and merges it. |
+| Tue, Dec 15 | `v2.0.0` is on GitHub. |
 
-The goal is to improve the existing code without adding features unrelated to this iteration.
+Miguel owns `segments.py` and `sorted_segments.py`; Hugo owns `merge.py`; Lucía owns `bbdd.py`. `segments.py` is shared with Hugo for H2: he writes `merge.py` first and only touches `segments.py` after Miguel's pull request is merged, so their changes do not conflict. Nobody edits a file owned by someone else without saying so in the daily Scrum.
 
-## 2. Immediate Fixes (Before Parallel Development)
-
-The goal is to get the existing database working correctly before Miguel, Hugo, Lucía and Miguelchi start modifying separate modules. Steps 1–3 fix the current iteration. Steps 4–5 define how the next iteration will work.
-
-| Step | Task | Status |
-|---|---|---|
-| 1 | Fix the import in `tests.py`: `from bbdd import AlphabeticalDirectory` | **DONE** |
-| 2 | Fix `close()` in `bbdd.py`, which referenced the undefined `self.db` (now a no-op) | **DONE** |
-| 3 | Run the tests: `python -m pytest -v tests.py` | **DONE**: 6 passing, locally and in CI |
-| 4 | Agree on the module interfaces | **AGREED** |
-| 5 | Agree on the storage record format | **AGREED** |
-
-`close()` is a no-op for now because every write uses a `with` block that closes the file. Miguel can give it a real implementation later if `storage.py` keeps a file handle open.
-
-### Team decisions
-
-- **The database is built from scratch.** We write the storage, the index and the O(1) check ourselves instead of relying on helper libraries.
-- **Allowed modules:** Python's standard library (`json`, `os`, `argparse`, `unicodedata`), which ships with Python and needs no installation, plus `pytest` only for running tests. Nothing installed with `pip` goes into the database code.
-- `insert()` returns the record's **byte offset**.
-- **`search()` can return more than one result:** a list of byte offsets, in insertion order (lowest offset first). Not found is an empty list `[]`, which replaces the old `-1`.
-- `delete()` returns `True` if the string existed and `False` otherwise.
-- **Inserts are case-sensitive and accept any UTF-8 text.** `"Boat"` and `"boat"` are two different strings and both can be stored.
-- **Words are stored in NFC form**, so the two Unicode spellings of `"canción"` (one character `ó`, or `o` + combining accent) count as the same word.
-- **No duplicates:** inserting an exact string that is already active writes nothing and returns its existing offset.
-- **Search is case-insensitive and accent-insensitive by default** for ease of use: `search("CANCION")` finds `"canción"`, and `search("BOAT")` finds both `"Boat"` and `"boat"`.
-- **`ñ` stays a separate letter.** Accents (`á é í ó ú ü`) are ignored, but `search("ano")` does not find `"año"`.
-- **The `-c` flag means exact search:** both case and accents must match. It returns at most one offset.
-- **`delete()` always uses the exact string.** `delete("boat")` does not delete `"Boat"`.
-- **Empty strings are rejected.**
-- **Deleting a string that does not exist returns `False`** and writes nothing.
-- **Storage is `data.log` in JSON Lines** (step 5).
-- **The index can be switched off with a flag**, as the professor suggested. With the index enabled, search is O(1). With it disabled, search scans `data.log` sequentially, which is O(n). A test compares the two (see "Testing" below).
-- **There will be a command-line interface** built with `argparse` (Hugo): `-c` → `case_sensitive=True`, `--no-cache` → `use_index=False`.
-
-### `delete` vs `remove`
-
-They live at different levels and do different jobs:
-
-| | `AlphabeticalDirectory.delete(word)` | `HashIndex.remove(word)` |
-|---|---|---|
-| Owner | Hugo (`bbdd.py`) | Lucía (`hash_index.py`) |
-| Who calls it | The user (public API) | Only `bbdd.py` (internal) |
-| Touches the disk? | **Yes**: appends a deletion marker to `data.log` | **No**: only edits the dictionary in memory |
-| Returns | `True` / `False` | Nothing |
-| Survives a restart? | Yes, because the marker is in the file | No; the index is rebuilt from the file on restart |
-
-`delete()` uses `remove()`. Rough sketch:
+## 4. Interfaces
 
 ```python
-def delete(self, word):
-    if not self.index.find(word, case_sensitive=True):
-        return False                         # does not exist (exact match): write nothing
-    self.storage.append(word, deleted=True)  # 1. record the deletion on disk
-    self.index.remove(word)                  # 2. forget it in memory
-    return True
-```
-
-At startup `remove()` is also called on its own: replaying `data.log`, each deletion marker calls `index.remove(word)`, with no new write, because the marker is already in the file.
-
-Analogy: `delete()` is filing an official "deleted" record, and `remove()` is crossing the name out of your own notebook. If the notebook is lost (a restart), you rewrite it from the official records, and crossed-out names stay crossed out.
-
-### Step 4 — Agreed interfaces
-
-**Public database interface (Hugo, `bbdd.py`)**
-
-```python
-class AlphabeticalDirectory:
-    def __init__(self, filename: str = "data.log", use_index: bool = True): ...
-    def insert(self, word: str) -> int: ...
-    def search(self, word: str, case_sensitive: bool = False) -> list[int]: ...
-    def delete(self, word: str) -> bool: ...
-```
-
-- `insert()` returns the byte offset of the record on disk. Inserting an exact string that is already active appends nothing and returns its existing offset. The word is converted to NFC before anything else.
-- `search()` returns the byte offsets of every active string that matches, lowest offset first, or `[]` if there are none. By default it ignores case and accents (but not `ñ`). `case_sensitive=True` (the `-c` flag) requires an exact match and returns at most one offset.
-- `delete()` matches the exact string only. It returns `True` if the string was active and a deletion marker was appended. It returns `False` and writes nothing otherwise.
-- `use_index=False` (the `--no-cache` flag) disables the hash index: `insert`, `search` and `delete` scan `storage.records()` from the start instead. This mode exists to show the difference between O(n) and O(1). It must give the same results as the indexed mode, only slower.
-- **This is a deliberate API change.** Today `insert()` and `search()` return the position inside a bucket, and `search()` returns `-1` when nothing is found. Miguelchi will update the tests.
-- `insert()` can return offset `0` (the first record), so do not treat its result as true/false. For `search()`, `if results:` is safe, because `[0]` is a non-empty list.
-
-**Storage interface (Miguel, `storage.py`)**
-
-```python
-class Storage:
-    def __init__(self, filename: str = "data.log"): ...
-    def append(self, word: str, deleted: bool = False) -> int: ...
+# segments.py (Miguel; merge() by Hugo)
+class SegmentedStorage:
+    def __init__(self, folder: str = "data.log", max_segment_bytes: int = 1024 * 1024): ...
+    def append(self, word: str, deleted: bool = False) -> int: ...   # packed offset
     def read(self, offset: int) -> str: ...
-    def records(self): ...
+    def records(self): ...    # yields (packed offset, word, deleted), oldest segment first
+    def merge(self) -> bool: ...   # True if any segments were merged
+    records_read: int
 
-    records_read: int   # how many records have been decoded from the file
+# merge.py (Hugo)
+def generation(first: int, last: int) -> int: ...
+def merge_files(folder: str, older: str, newer: str, keep_tombstones: bool) -> str: ...  # new name
+def cleanup(folder: str) -> None: ...
+
+# sorted_segments.py (Miguel, optional): interface to agree in O1 and O5
 ```
 
-- `append(word, deleted=False)` encodes one record, appends it to the file and returns the record's starting byte offset.
-- `read(offset)` uses `seek(offset)` to read one record directly, without scanning the file, and returns its word.
-- `records()` is a generator that reads the file sequentially and yields `(offset, word, deleted)` for each record.
-- `records_read` starts at `0`. `read()` and `records()` add `1` for every record they decode. The O(1) test uses this counter (see "Testing" below), so we measure the work ourselves without any test helper.
-- Storage does not hash anything or decide whether a string already exists. That is the index's and `bbdd.py`'s job.
-
-**Hash index interface (Lucía, `hash_index.py`)**
-
-```python
-def normalize(word: str) -> str: ...   # lowercase, accents removed, ñ kept
-
-class HashIndex:
-    def add(self, word: str, offset: int): ...
-    def find(self, word: str, case_sensitive: bool = False) -> list[int]: ...
-    def remove(self, word: str): ...
-    def clear(self): ...
-```
-
-- So that a search ignoring case and accents is still O(1), the dictionary key is the **normalized** word, and each key holds the exact variants stored under it:
-
-  ```python
-  {
-      "boat":    {"boat": 0, "Boat": 41},
-      "cancion": {"canción": 82},
-  }
-  ```
-
-  (The offsets are illustrative.) `normalize(word)` gives the outer key in one dictionary lookup:
-  - **Default search** returns every offset under that key, sorted: `find("BOAT")` → `[0, 41]`.
-  - **Exact search** (`case_sensitive=True`) does a second lookup with the exact word: `find("Boat", case_sensitive=True)` → `[41]`.
-
-  The number of variants per key is tiny (the capitalizations and accent placements of one word), so search stays O(1) in the number of stored words.
-- `normalize()` lowercases the word and removes accents but keeps `ñ`. Using `unicodedata`: decompose with `"NFD"`, drop combining marks except the tilde (U+0303) after `n`, then recompose with `"NFC"`.
-- `find()` returns `[]` for missing strings. `remove()` takes the exact word, and calling it on a missing word does nothing. When the last variant of a key is removed, the key is deleted too.
-
-**Testing (Miguelchi, `tests.py`)**
-
-Tests must use the public interface only, not internal details such as `directory.table` or `_hash_letter()`, because those disappear when the hash index replaces the buckets. For example:
-
-```python
-def test_insert_and_search(directory):
-    lower = directory.insert("boat")
-    upper = directory.insert("Boat")
-
-    assert directory.search("BOAT") == [lower, upper]
-    assert directory.search("Boat", case_sensitive=True) == [upper]
-    assert directory.search("BOAT", case_sensitive=True) == []
-    assert directory.search("missing") == []
-```
-
-**O(1) test, comparing the index on and off.** Do not measure time in a pass/fail test, because CI machines vary too much. Count how many records are read from the file instead, using our own `Storage.records_read` counter:
-
-- Insert N words (for example 1,000) and reopen the database.
-- Save `before = storage.records_read`, search for the last word, then compute `storage.records_read - before`.
-- With `use_index=True`, the search reads **0** records: the offsets are already in memory, whatever N is.
-- With `use_index=False`, the search reads **N** records (a sequential scan).
-- Both modes must return the same list of offsets.
-
-Repeat with a larger N to show that the indexed count stays at 0 while the sequential count grows. Real timings can go in `benchmarks/compare.py` as information, outside the pass/fail tests.
-
-### Step 5 — Agreed storage format
-
-- A new file, `data.log`. Do not reuse the existing JSON database file: its format is incompatible and would need a separate migration.
-- One JSON record per line (JSON Lines), encoded as UTF-8 and terminated by `\n`:
-
-  ```text
-  {"word": "boat", "deleted": false}
-  {"word": "sail", "deleted": false}
-  {"word": "boat", "deleted": true}
-  ```
-
-- Deleting `"boat"` does not remove its original record. It appends a deletion marker. This is the central idea of append-only storage.
-- The file is opened in binary mode (`"ab"` to append, `"rb"` to read), so offsets are byte positions and `seek()` can locate records reliably.
-- **Startup replay:** `bbdd.py` calls `index.clear()`, then walks `storage.records()` in order. Each insert record calls `index.add(word, offset)` and each deletion marker calls `index.remove(word)`. With `use_index=False` there is no replay; each operation scans the file itself.
-- Records store the word as inserted, converted to NFC (case and accents preserved). Lowercasing and accent removal exist only inside the index.
-- **Malformed records** raise a `ValueError` whose message contains the byte offset, in both `records()` and `read()`. A record is malformed if it does not end in `\n`, is not valid UTF-8 or JSON, is not a JSON object, lacks `word` or `deleted`, has an empty or non-string `word`, or has a non-boolean `deleted`. Recovering from an interrupted final write is a separate backlog item (US-09), because it needs careful handling so that a later append cannot make corruption worse.
-
-**Validation policy (applies to the whole database):**
-
-- Stored strings are case-sensitive (`"Boat"` and `"boat"` are different strings). Search ignores case and accents unless `case_sensitive=True` / `-c` is used.
-- Empty strings are rejected with `ValueError`, and non-strings with `TypeError`. `Storage.append()` also rejects a non-boolean `deleted` with `TypeError`. Invalid operations write nothing.
-- Any UTF-8 text is accepted (for example `"canción"` or `"Ñandú"`) and stored in NFC form.
-
-## 3. Responsibilities
-
-### Miguel — Intermediate 1: Persistent Storage
-
-**Owns:** New `storage.py`; extraction of file I/O currently in `bbdd.py`.
-
-Implements the `Storage` class and the JSON Lines format proposed in §2 (steps 4 and 5).
-
-**Tasks**
-
-1. Implement `append()` with binary file mode (`"ab"`), returning the record's starting byte offset.
-2. Implement `read()` using `"rb"` and `seek()`.
-3. Implement `records()` as a generator yielding `(offset, word, deleted)`, and keep the `records_read` counter up to date in `read()` and `records()`.
-4. Add validation for invalid strings, define behavior for a missing file (treat as empty), and raise an explicit error for malformed records.
-5. Test Unicode strings, deletion markers, offsets, and persistence after reopening the file.
-
-**Status (3 November 2026):** tasks 1–4 are implemented in `storage.py` and merged in PR #11, with one `_parse_line()` shared by `read()` and `records()` for validating records. PR #12 adds NFC conversion in `append()`, also checked by hand: both spellings of `canción` are written identically. `bbdd.py` must still convert words to NFC before passing them to the index, because otherwise an exact search differs before and after a restart. Checked by hand: offsets `0 35 70 109` for `boat`, `sail`, `canción`, `x`; Unicode round trip; deletion markers; reopening the file; a missing file yields nothing; and 11 corrupt-record cases plus `read()` past the end all raise `ValueError` with the offset. Still pending: task 5 (pytest tests, assigned to Miguelchi in `test_storage.py`) and a review, because PRs #11 and #12 have none recorded on GitHub. So nothing is DONE yet.
-
-**Acceptance criteria**
-
-- Inserting a new string appends a record without rewriting earlier records.
-- A record can be read back using its byte offset.
-- Restarting the program allows records to be replayed.
-- Deletion is represented by a record/tombstone, not by rewriting the whole file.
-
-**Learning focus:** binary files, offsets, persistence, serialization.
-
-### Lucía — Beginner 1: Hash Index
-
-**Owns:** New `hash_index.py`; replacement of the 26-list index logic from `bbdd.py`.
-
-**Tasks**
-
-1. Implement an in-memory dictionary keyed by the normalized word (lowercase, no accents), whose values map each exact active string to its byte offset (§2, step 4).
-2. Implement `normalize()` and the `add`, `find` (with `case_sensitive`), `remove`, and `clear` operations with a small, documented interface.
-3. Handle duplicate inserts without creating duplicate active entries.
-4. Provide a way to rebuild the index by processing records supplied by Miguel's storage iterator.
-5. Write a few focused index tests and explain the expected average-case search cost.
-
-**Status (3 November 2026):** tasks 1–4 are implemented in `hash_index.py` and merged in PR #10, with `rebuild(records)` for task 4. The seven tests in `test_hash_index.py` pass locally but are not run by CI yet. Still pending: the search-cost explanation from task 5, and a review, because PR #10 has none recorded on GitHub. `bbdd.py` does not use the index yet, so nothing is DONE.
-
-**Acceptance criteria**
-
-- Finding an existing string returns its current offset in a list, both with and without `case_sensitive`.
-- `find("CANCION")` finds `"canción"`; `find("CANCION", case_sensitive=True)` does not; `find("ano")` does not find `"año"`.
-- With `"boat"` and `"Boat"` stored, `find("BOAT")` returns both offsets, lowest first.
-- Missing or deleted strings are absent from the index.
-- Replaying an insert and subsequent delete produces the correct final state.
-- The index does not store the entire data file's contents as separate records.
-
-**Learning focus:** Python dictionaries, hashing, interfaces, time complexity.
-
-### Miguelchi — Beginner 2: Testing and Reliability
-
-**Owns:** Existing `tests.py` (may later split tests into a `tests/` folder).
-
-**Tasks**
-
-1. ~~Repair the current test imports and teardown behavior together with the team.~~ Done: all six tests pass.
-2. Rewrite the existing tests against the public interface (§2, step 4): replace the hard-coded bucket positions (`== 0`, `== 1`, …) and the `directory.table` check with offset-based assertions.
-3. Add pytest coverage for insert, search, delete, duplicates, and missing strings.
-4. Add restart/persistence tests using `tmp_path` and a new instance of the database.
-5. Test edge cases such as empty strings, uppercase, accents, and special characters according to the team's agreed validation policy, including default search vs `case_sensitive=True`.
-6. Test that old data remains accessible after several appended records and deletions.
-7. Write the O(1) test from §2: use `Storage.records_read` to count records read with `use_index=True` (0) and `use_index=False` (N), and check that both modes return the same results.
-
-**Acceptance criteria**
-
-- `pytest` runs without import or teardown errors.
-- Tests use isolated temporary files and do not affect real user data.
-- Persistence and deletion behavior is tested across restarts.
-- Tests express public behavior rather than relying on the old `table` implementation.
-
-**Learning focus:** pytest, fixtures, edge cases, regression testing, debugging.
-
-### Hugo — Intermediate 2: Integration, CI, and Performance
-
-**Owns:** Existing `bbdd.py`, new GitHub Actions workflow, optional benchmark script.
-
-**Tasks**
-
-1. Keep `AlphabeticalDirectory` as the public entry point and connect storage and index modules.
-2. Preserve the simple string-only API; do not add key-value objects, SQL, or B+ trees yet.
-3. Coordinate the record format and method signatures before module implementation.
-4. Implement the `use_index` switch: with the index off, `insert`, `search` and `delete` scan `storage.records()` sequentially.
-5. Add a command-line interface with `argparse`: `-c` for exact search and `--no-cache` to disable the index. When a search returns several offsets, print each matching word using `storage.read(offset)`.
-6. ~~Add a GitHub Actions workflow that runs `pytest` on pushes and pull requests.~~ Done: `.github/workflows/tests.yml`, the run on `a36040f` passed. It only runs `tests.py`, so `test_hash_index.py` must be added now and `test_storage.py` when it exists. Plain `python -m pytest` would skip `tests.py`, because that name does not match `test_*.py`.
-7. Add a reproducible comparison of insertion and search speed between the original JSON implementation and the new append-only version. `benchmarks/compare.py` exists, but it labels the current `AlphabeticalDirectory` as "Append-only" although it still rewrites JSON. Fix the label or defer the comparison until the new engine exists.
-8. Update `README.md` to reflect what is implemented and what remains planned.
-
-**Acceptance criteria**
-
-- Users interact through one documented database class.
-- Insert, search, delete, and restart behavior work end to end.
-- CI runs the same tests developers run locally.
-- Performance results describe dataset size and measurement method, without unsupported speed claims.
-
-**Learning focus:** modular architecture, integration, CI, benchmarking.
-
-## 4. Planned Repository Layout
-
-Files below marked **NEW** are deliverables, not existing files.
-
-```text
-creatingADataBase/
-├── README.md                      # EXISTS — update when behavior changes
-├── TASKS.md                       # EXISTS — this file
-├── bbdd.py                        # EXISTS — Hugo integrates modules
-├── tests.py                       # EXISTS — Miguelchi rewrites and expands tests
-├── storage.py                     # EXISTS — Miguel (tests pending)
-├── hash_index.py                  # EXISTS — Lucía
-├── test_hash_index.py             # EXISTS — Lucía
-├── test_storage.py                # NEW — Miguelchi
-├── benchmarks/                    # EXISTS — Hugo (fix label)
-│   └── compare.py
-└── .github/                       # EXISTS — Hugo (CI done)
-    └── workflows/
-        └── tests.yml
-```
-
-## 5. Dependencies and Collaboration
-
-| Dependency | Agreement | Owner(s) | Status |
-|---|---|---|---|
-| Storage record format | How inserts/deletes are encoded and how offsets are read | Miguel + Lucía | Agreed: JSON Lines in `data.log`, binary mode (§2, step 5) |
-| Index interface | `add`, `find`, `remove`, `clear` and replay contract | Lucía + Hugo | Agreed (§2, step 4); `normalize()` uses `unicodedata` |
-| Public return values | Keep existing API or document deliberate changes | Hugo + Miguelchi | Agreed: `insert()` → offset, `search()` → list of offsets (`[]` when missing), `delete()` → `bool` |
-| Test scenarios | Agree on behavior for duplicates, invalid inputs, and restarts | All four | Agreed: case-sensitive inserts, case- and accent-insensitive search (`-c` for exact), reject empty strings, UTF-8, no duplicates, O(1) test with the index on/off |
-
-**Review pairing:** Miguel reviews Lucía's index; Hugo reviews Miguelchi's tests. Lucía and Miguelchi should also review each other's pull requests to learn the full pipeline.
-
-## 6. Suggested Development Order
-
-1. ~~**Stabilize current version:** fix imports and `close()`; run tests.~~ Done.
-2. **Agree on contracts:** define record encoding, offsets, return values, and invalid-input behavior. *(Agreed: see §2.)*
-3. **Build in parallel:** Miguel works on `storage.py`, Lucía on `hash_index.py`, Miguelchi on tests; Hugo prepares integration and CI. *(`storage.py` and `hash_index.py` merged; storage tests and the rewrite of `tests.py` pending.)*
-4. **Integrate:** Hugo joins the modules into `bbdd.py`, with support from the other three. *(Pending: `bbdd.py` on `main` still uses the 26 buckets.)*
-5. **Verify:** run tests, review pull requests, benchmark, and update the backlog status.
-
-## 7. Out of Scope for This Iteration
-
-- B or B+ trees
-- SQL or query parsing
-- General-purpose key-value or document objects
-- Transactions, concurrency, or distributed storage
-- Premature optimization beyond measuring the implemented version
-
-## 8. Definition of Done
-
-A task is complete when its code is merged, its agreed acceptance criteria pass, its tests run locally and in CI, and another team member has reviewed the change.
-
-PRs #10, #11 and #12 are merged, but that alone does not complete their tasks: none has a review recorded on GitHub, and their tests do not all run in CI yet.
+`storage.py` (one segment) and `hash_index.py` keep their E1 interfaces.
+
+## 5. Team decisions still in force from E1
+
+- The database is built from scratch: only Python's standard library in the database code, and `pytest` for the tests.
+- Inserts are case-sensitive and accept any UTF-8 text, stored in NFC form. Empty strings raise `ValueError` and non-strings `TypeError`, and nothing is written.
+- No duplicates: inserting a stored string writes nothing and returns its existing offset.
+- Search ignores case and accents but not `ñ`, unless `case_sensitive=True` (`-c`). `delete()` uses the exact string.
+- `use_index=False` (`--no-cache`) scans the log instead of using the index, to compare O(n) with O(1).
+- Open: key-value pairs (#14) and keeping the case- and accent-insensitive search (#20).
