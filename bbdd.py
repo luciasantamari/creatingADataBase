@@ -1,64 +1,86 @@
-import json
-import os
+import argparse
+import unicodedata
+
+from hash_index import HashIndex
+from storage import Storage
+
+
+def _prepare(word):
+    if not isinstance(word, str):
+        raise TypeError("word must be a str")
+    if word == "":
+        raise ValueError("word cannot be empty")
+    return unicodedata.normalize("NFC", word)
 
 
 class AlphabeticalDirectory:
-    def __init__(self, filename="data.txt"):
-        self.filename = filename
-        self.size = 26
-        self.table = [[] for _ in range(self.size)]
-        self._load_from_file()
+    def __init__(self, filename="data.log", use_index=True):
+        self.storage = Storage(filename)
+        self.index = HashIndex() if use_index else None
+        if self.index is not None:
+            self.index.rebuild(self.storage.records())
+
+    def _get_index(self):
+        if self.index is not None:
+            return self.index
+        idx = HashIndex()
+        idx.rebuild(self.storage.records())
+        return idx
+
+    def insert(self, word):
+        word = _prepare(word)
+        existing = self._get_index().find(word, case_sensitive=True)
+        if existing:
+            return existing[0]
+
+        offset = self.storage.append(word)
+        if self.index is not None:
+            self.index.add(word, offset)
+        return offset
+
+    def search(self, word, case_sensitive=False):
+        word = _prepare(word)
+        return self._get_index().find(word, case_sensitive=case_sensitive)
+
+    def delete(self, word):
+        word = _prepare(word)
+        if not self._get_index().find(word, case_sensitive=True):
+            return False
+
+        self.storage.append(word, deleted=True)
+        if self.index is not None:
+            self.index.remove(word)
+        return True
 
     def close(self):
         pass
-        
-    def _hash_letter(self, word):
-        """Maps the first letter to index 0-25."""
-        return ord(word[0].lower()) - 97
 
-    def _save_to_file(self):
-        with open(self.filename, "w") as f:
-            json.dump(self.table, f)
 
-    def _load_from_file(self):
-        if os.path.exists(self.filename):
-            with open(self.filename, "r") as f:
-                self.table = json.load(f)
+def main():
+    parser = argparse.ArgumentParser(description="Lightweight persistent string database.")
+    parser.add_argument("action", choices=["insert", "search", "delete"], help="Operation to perform")
+    parser.add_argument("word", help="Target string")
+    parser.add_argument("--db", default="data.log", help="Database file path (default: data.log)")
+    parser.add_argument("-c", "--case-sensitive", action="store_true", help="Exact match search")
+    parser.add_argument("--no-cache", action="store_true", help="Disable the in-memory hash index")
+    args = parser.parse_args()
 
-    def insert(self, word):
-        index = self._hash_letter(word)
+    db = AlphabeticalDirectory(args.db, use_index=not args.no_cache)
+    try:
+        if args.action == "insert":
+            print(db.insert(args.word))
+        elif args.action == "search":
+            offsets = db.search(args.word, case_sensitive=args.case_sensitive)
+            if not offsets:
+                print("Not found.")
+            for offset in offsets:
+                print(f"{offset}: {db.storage.read(offset)}")
+        elif args.action == "delete":
+            print("Deleted." if db.delete(args.word) else "Not found.")
+    finally:
+        db.close()
 
-        if word in self.table[index]:
-            return self.table[index].index(word)
-
-        self.table[index].append(word)
-        self._save_to_file()
-
-        return len(self.table[index]) - 1
-
-    def search(self, word):
-        index = self._hash_letter(word)
-        bucket = self.table[index]
-        return bucket.index(word) if word in bucket else -1
-
-    def delete(self, word):
-        index = self._hash_letter(word)
-        if word in self.table[index]:
-            self.table[index].remove(word)
-            self._save_to_file()
 
 if __name__ == "__main__":
-    directory = AlphabeticalDirectory("data")
-    directory.insert("boat")
-    directory.insert("from")
-    directory.insert("sail")
-    
-    result = directory.search("sail")
-    if result != -1:
-        print(f"Word found at bucket position: {result}")
-    else:
-        print("Word not found.")
-    
-    directory.delete("sail")
-    print("Word deleted.")
-    directory.close()
+    main()
+
