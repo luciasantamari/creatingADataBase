@@ -80,7 +80,6 @@ def main():
     finally:
         db.close()
 
-
             
         return True
 if __name__ == "__main__":
