@@ -57,15 +57,19 @@ class SegmentedStorage:
                 new_num = 1
             else:
                 new_num = self.segments[-1][1] + 1
-            self.active = new_num
-            first, last = new_num, new_num
-            name = f"segment-{new_num:06d}.log"
-            self.segments.append((first,last,name))
+            seg_num = new_num
+        else:
+            seg_num = self.active
     
-        seg_num = self.active
         name = f"segment-{seg_num:06d}.log"
         path = os.path.join(self.folder, name)
         local_offset = Storage(path).append(word,deleted)
+        
+        if self.active is None:
+            self.segments.append((seg_num, seg_num, name))
+            self.active = seg_num
+        
+        
         size = os.path.getsize(path)
         
         if size >= self.max_segment_bytes:
@@ -75,24 +79,25 @@ class SegmentedStorage:
         
 
     def read(self, offset):
-        
+         
         number = (offset >> SEGMENT_SHIFT) + 1
         local = offset & LOCAL_MASK
         
         for first, last, name in self.segments:
             if first <= number <= last :
                 path = os.path.join(self.folder, name)
-                read = Storage(path).read(local)
+                word = Storage(path).read(local)
                 self.records_read+=1
-                return read
+                return word
+        raise ValueError(f"no segment holds offset {offset}")
+
 
     def records(self):
         
         for first, last, name in self.segments:
             path = os.path.join(self.folder, name)
-            seg_num = first
             for local, word, deleted in Storage(path).records():
                 offset = (first - 1) << SEGMENT_SHIFT | local
                 self.records_read+=1
-                yield(offset, word, deleted)            
+                yield(offset, word, deleted)                            
         

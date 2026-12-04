@@ -1,4 +1,5 @@
 import os
+import pytest
 
 from segments import SegmentedStorage
 
@@ -58,3 +59,19 @@ def test_reopen_after_a_full_segment_starts_the_next(tmp_path):
     reopened = SegmentedStorage(folder, max_segment_bytes=30)
     assert reopened.append("sail") == 1 << 32
     assert segment_files(folder) == ["segment-000001.log", "segment-000002.log"]
+    
+def test_read_unknown_segment_raises(tmp_path):
+    # crear storage, añadir una palabra
+    folder = str(tmp_path / "data.log")
+    storage = SegmentedStorage(folder, max_segment_bytes=30)
+    storage.append("sail")
+    offset = 5 << 32
+    with pytest.raises(ValueError):
+        storage.read(offset) 
+        
+def test_failed_append_leaves_no_segment(tmp_path):
+    storage = SegmentedStorage(str(tmp_path / "data.log"))
+    with pytest.raises(ValueError):
+        storage.append("")
+    assert storage.segments == []
+    assert storage.active is None
