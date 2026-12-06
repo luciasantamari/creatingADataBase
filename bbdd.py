@@ -80,13 +80,6 @@ def main():
     finally:
         db.close()
 
-
-        
-        self.storage.append(word, deleted=True)
-        
-        #delete from memorie
-        if self.use_index:
-            self.index.remove(word) 
             
         return True
 if __name__ == "__main__":
