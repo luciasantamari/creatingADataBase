@@ -62,6 +62,13 @@ Fix costs are story points, estimated by whoever wrote the entry. **TODO (team):
 - **Interest:** the write that triggers a merge pays a full rebuild, which grows with the size of the database (2.6 s for 38.5 MB in the E1 experiment, although merged segments are much smaller).
 - **Fix:** have `merge()` return the new offset of each live record, and update only those entries in the index. 3 points.
 
+### TD-11 — Sorted segments are never merged
+- **Shortcut:** `SortedStore` writes a new sorted segment at every flush and never merges them.
+- **Where:** `sorted_segments.py`, `SortedStore.flush()`.
+- **Why:** deliberate. It is the optional part of S10, kept small so that it does not compete with the mandatory E2 work.
+- **Interest:** segments pile up, and a lookup for a missing word, or one written long ago, checks every segment from newest to oldest. Obsolete words and deletion markers stay on disk.
+- **Fix:** merge two sorted segments in one pass, comparing the current word of each (S10, slide 19), keeping the newer entry for a repeated word and following the same tombstone rule as `merge.py`. 3 points.
+
 ## Paid
 
 ### TD-08 — Two documents track the same status

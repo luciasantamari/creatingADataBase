@@ -58,16 +58,16 @@ Everyone keeps the E1 tests green. No test is deleted or weakened to make CI pas
 
 ### Miguel — Optional: sorted segments (S10)
 
-S10 marks this part as optional, and warns that sorting changes the segment format. So it is built **beside** the mandatory segments, behind a switch, and never blocks E2: with the switch off, nothing that Hugo, Lucía or Miguelchi build changes. Miguel starts it once S1–S5 are merged, except O1, which is agreed first.
+S10 marks this part as optional, and warns that sorting changes the segment format. So it is built as a standalone module and never blocks E2: nothing that Hugo, Lucía or Miguelchi build depends on it.
 
-- **O1.** Decide with the team, before Hugo writes `merge.py`, how sorted segments coexist with the mandatory ones. Proposal: a separate class `SortedSegmentedStorage` in `sorted_segments.py`, used only when the database is opened with `sorted_segments=True` (default `False`).
-- **O2.** In-memory table (memtable): each write goes first to a log on disk (an E1 `Storage` file) and then to a dictionary. When the dictionary holds `max_entries` strings, it is written to disk as a segment sorted by string, with `fsync`, and the log and the dictionary are emptied. On startup, the log is replayed into the dictionary.
-- **O3.** Sparse index: for each sorted segment, keep in memory one string out of every `sparse_every` records, with its offset. A lookup jumps to the nearest earlier string and reads forward.
+- **O1.** ~~Decide how sorted segments coexist with the mandatory ones.~~ Decided: `SortedStore` in `sorted_segments.py` is a standalone module, not connected to `bbdd.py`, with exact search only.
+- **O2.** In-memory table (memtable): each write goes first to `wal.log` (an E1 `Storage` file) and then to a dictionary. When the dictionary holds `max_entries` strings, it is written to disk as a segment sorted by string, and then `wal.log` is removed. On startup, `wal.log` is replayed into the dictionary.
+- **O3.** Sparse index: for each sorted segment, keep in memory one string out of every `sparse_every` records, with its offset. A lookup jumps to the nearest earlier string with `bisect` and reads forward; `Storage.records()` takes a `start` offset for this.
 - **O4.** Reads look in the memtable first, then in the sorted segments from newest to oldest.
-- **O5.** Resolve the conflict with the public API: a string that is still in the memtable has no offset on disk yet. Agree with the team what `insert()` and `search()` return in that mode (for example, its offset in the log) and write it in `README.md` as a system requirement.
-- **O6.** `test_sorted_segments.py`: flush when the table is full, sorted order inside a segment, lookups through the sparse index, a deleted string, and recovery of the memtable from the log after a restart.
+- **O5.** ~~Agree what `insert()` and `search()` return for a string still in the memtable.~~ Decided: `SortedStore` returns no offsets (`put`, `delete -> bool`, `contains -> bool`), so the question does not arise.
+- **O6.** `test_sorted_segments.py`: flush when the table is full, sorted order inside a segment, lookups through the sparse index, a deleted string, recovery of the memtable from the log after a restart, and both Unicode spellings of one word.
 
-**Done when:** the tests in `test_sorted_segments.py` pass, and with the switch off every other test still passes.
+**Done when:** the tests in `test_sorted_segments.py` pass, and every other test still passes.
 
 ### Everyone
 
@@ -84,13 +84,12 @@ H1, H3 (Hugo) ───┘
 S1–S5 (Miguel) ──┬──> L1 without merging, L2 (Lucía)
                  └──> O2–O6 (Miguel, optional)
 
-O1 (Miguel, with the team) must be agreed before H1.
+O1–O6 (Miguel) do not block anyone: the module is standalone.
 H1, H3 (Hugo) and T2–T3 (Miguelchi) can start now.  L3 (Lucía) goes last.
 ```
 
 | Date (proposal) | Milestone |
 |---|---|
-| Thu, Dec 3 | O1 agreed. |
 | Sat, Dec 5 | S1–S5 merged. H1 and H3 ready in their branch. |
 | Tue, Dec 8 | H2 merged. L1 and L2 merged. T3 merged. |
 | Thu, Dec 10 | T1 and T2 merged. O2–O6 merged, or left out of E2 if not ready. All `TODO (team)` items filled in. |
@@ -116,7 +115,17 @@ def generation(first: int, last: int) -> int: ...
 def merge_files(folder: str, older: str, newer: str, keep_tombstones: bool) -> str: ...  # new name
 def cleanup(folder: str) -> None: ...
 
-# sorted_segments.py (Miguel, optional): interface to agree in O1 and O5
+# sorted_segments.py (Miguel, optional, standalone)
+class SortedStore:
+    def __init__(self, folder: str = "sorted.log", max_entries: int = 1000, sparse_every: int = 16): ...
+    def put(self, word: str) -> None: ...
+    def delete(self, word: str) -> bool: ...
+    def contains(self, word: str) -> bool: ...   # exact search
+    def flush(self) -> None: ...
+    records_read: int
+
+# storage.py (Miguel): records() now takes an optional start offset
+def records(self, start: int = 0): ...
 ```
 
 `storage.py` (one segment) and `hash_index.py` keep their E1 interfaces.
