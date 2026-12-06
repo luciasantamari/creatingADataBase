@@ -93,3 +93,10 @@ def test_segments_and_sparse_index_are_rebuilt_after_a_restart(tmp_path):
     for word in ("a", "b", "c", "d", "e"):
         assert reopened.contains(word)
     assert not reopened.contains("f")
+    
+def test_both_unicode_spellings_are_the_same_word(tmp_path):
+    store = SortedStore(str(tmp_path / "sorted.log"), max_entries=10)
+    store.put("cancio\u0301n")              # "o" followed by a combining accent
+    assert store.contains("canci\u00f3n")    # "ó" as one character
+    assert store.contains("cancio\u0301n")
+    assert len(store.memtable) == 1

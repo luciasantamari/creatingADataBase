@@ -39,6 +39,7 @@ class SortedStore:
                     
 
     def put(self, word):
+        word = unicodedata.normalize("NFC",word)
         
         self.wal.append(word)
         self.memtable[word] = False
