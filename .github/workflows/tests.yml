@@ -17,9 +17,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install pytest
-        run: python -m pip install pytest
+      - name: Install test and lint tools
+        run: python -m pip install pytest pytest-cov ruff
 
-      - name: Run tests
-        run: python -m pytest -v tests.py test_storage.py test_hash_index.py
+      - name: Run Ruff
+        run: python -m ruff check --select E4,E9,F .
 
+      - name: Run tests with coverage
+        run: >-
+          python -m pytest -v
+          -o "python_files=tests.py test_*.py *_test.py"
+          --cov=bbdd --cov=storage --cov=hash_index
+          --cov=segments --cov=merge --cov=sorted_segments
+          --cov-report=term-missing
