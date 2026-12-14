@@ -1,6 +1,7 @@
 import os
 import re
 
+from merge import cleanup, generation, merge_files
 from storage import Storage
 
 SEGMENT_SHIFT = 32
@@ -15,6 +16,7 @@ class SegmentedStorage:
         self.max_segment_bytes = max_segment_bytes
         self.records_read = 0
         os.makedirs(self.folder, exist_ok=True)
+        cleanup(self.folder)
         self.segments = self._load_segments()   # sorted list of (first, last, name)
         self.active = self._find_active()       # number of the open segment, or None
 
@@ -99,5 +101,38 @@ class SegmentedStorage:
             for local, word, deleted in Storage(path).records():
                 offset = (first - 1) << SEGMENT_SHIFT | local
                 self.records_read+=1
-                yield(offset, word, deleted)                            
-        
+                yield(offset, word, deleted)
+
+
+
+
+
+
+
+    def _can_merge(self, closed):
+        if len(closed) < 2:
+            return False
+        first_a, last_a, _ = closed[-2]
+        first_b, last_b, _ = closed[-1]
+        return generation(first_a, last_a) == generation(first_b, last_b)
+
+    def merge(self):
+        if self.active is None:
+            closed = list(self.segments)
+            active_tail = []
+        else:
+            closed = self.segments[:-1]
+            active_tail = [self.segments[-1]]
+
+        merged = False
+        while self._can_merge(closed):
+            first_a, _, name_a = closed[-2]
+            _, last_b, name_b = closed[-1]
+            keep_tombstones = len(closed) > 2
+            new_name = merge_files(self.folder, name_a, name_b, keep_tombstones)
+            closed = closed[:-2] + [(first_a, last_b, new_name)]
+            merged = True
+
+        self.segments = closed + active_tail
+        return merged
+
