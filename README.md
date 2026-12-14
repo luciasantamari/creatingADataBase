@@ -222,7 +222,12 @@ Agreed by the team on December 2, 2026. The work is split by person in `TASKS.md
 - **Merged file names.** A merged segment is named after the range it replaces, for example `segment-000003-000004.log`.
 - **Safe merge.** Write the result to a temporary file and `fsync` it; rename it with `os.replace` to its range name; delete the merged segments. At startup, delete temporary files and any segment covered by a range.
 - **Deletion markers.** A merge removes a deletion marker only if it includes the oldest segment; otherwise the marker is copied, so the deleted string cannot come back after a restart.
-- **Optional: sorted segments** (S10). An in-memory table and a sparse index, built beside the mandatory segments and used only when the database is opened with `sorted_segments=True` (default `False`). How it returns offsets for strings not yet written to a segment is still to be agreed (`TASKS.md`, task O5).
+- **Optional: sorted segments** (S10). `SortedStore` in `sorted_segments.py` is a standalone module, **not connected to `bbdd.py`**, so the mandatory path does not depend on it. It offers `put(word)`, `delete(word) -> bool` and `contains(word) -> bool`, with exact search only (case and accents count) and no offsets:
+  - Every write goes first to `wal.log` and then to an in-memory table. On startup, `wal.log` is replayed into the table.
+  - When the table holds `max_entries` words (default 1,000), it is written as `sorted-000001.log`, `sorted-000002.log`, … sorted by word, and then `wal.log` is removed.
+  - Each segment keeps a sparse index in memory: one word out of every `sparse_every` (default 16), with its offset. A lookup jumps to the closest earlier word and reads forward until it finds the word or passes it.
+  - Reads check the table first, then the segments from newest to oldest. A deletion marker hides the word in every older segment.
+  - Sorted segments are not merged (`TECH_DEBT.md`, TD-11).
 - **Open decision:** whether to move to key-value pairs, as the client asks in issue #14. Segments do not depend on it: each segment is a `Storage` file, so key-value pairs would only change the record format inside `storage.py`.
 
 ### Methodology

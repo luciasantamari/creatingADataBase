@@ -41,11 +41,12 @@ class Storage:
         self.records_read += 1                 # Increment read counter
         return word
 
-    def records(self):
+    def records(self, start=0):
         if not os.path.exists(self.filename):  # File does not exist: yield nothing
             return
 
         with open(self.filename, "rb") as f:
+            f.seek(start)
             while True:
                 offset = f.tell()              # Offset BEFORE reading = start of record
                 line = f.readline()            # Read next line
