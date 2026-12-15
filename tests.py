@@ -208,6 +208,23 @@ def test_index_reads_zero_records_vs_scan_reads_n(tmp_path, size):
         sequential.close()
 
 
+@pytest.mark.parametrize("use_index", [True, False], ids=["indexed", "sequential"])
+def test_duplicate_after_restart_does_not_append(tmp_path, use_index):
+    folder = tmp_path / "data.log"
+    db = AlphabeticalDirectory(str(folder), use_index=use_index)
+    first = db.insert("boat")
+    db.close()
+    size_before = _total_size(folder)
+
+    reopened = AlphabeticalDirectory(str(folder), use_index=use_index)
+    try:
+        assert reopened.insert("boat") == first
+        assert _total_size(folder) == size_before
+        assert reopened.search("boat") == [first]
+    finally:
+        reopened.close()
+
+
 def _segment_names(folder):
     return sorted(p.name for p in folder.iterdir() if p.suffix == ".log")
 
