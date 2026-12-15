@@ -7,9 +7,18 @@ append-only engine; the old 26-bucket implementation will not pass them.
 Run: python -m pytest -v tests.py test_storage.py test_hash_index.py
 """
 
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from bbdd import AlphabeticalDirectory
+
+def _total_size(folder):
+    """Total bytes of all segments in the database folder (data.log is now a folder)."""
+    return sum(p.stat().st_size for p in folder.iterdir()
+               if p.is_file() and p.suffix == ".log")
 
 
 @pytest.fixture(params=[True, False], ids=["indexed", "sequential"])
@@ -48,10 +57,10 @@ def test_multiple_words_no_bucket_assumptions(directory):
 
 def test_duplicate_does_not_append(directory, tmp_path):
     first = directory.insert("boat")
-    file_path = tmp_path / "data.log"
-    size_before = file_path.stat().st_size
+    folder = tmp_path / "data.log"
+    size_before = _total_size(folder)
     assert directory.insert("boat") == first
-    assert file_path.stat().st_size == size_before
+    assert _total_size(folder) == size_before
     assert directory.search("boat", case_sensitive=True) == [first]
 
 def test_case_insensitive_and_exact_search(directory):
@@ -77,10 +86,10 @@ def test_enye_remains_distinct(directory):
 
 def test_unicode_nfc_equivalence(directory, tmp_path):
     composed = directory.insert("canción")
-    size_before = (tmp_path / "data.log").stat().st_size
+    size_before = _total_size(tmp_path / "data.log")
     decomposed = directory.insert("cancio\u0301n")
     assert decomposed == composed
-    assert (tmp_path / "data.log").stat().st_size == size_before
+    assert _total_size(tmp_path / "data.log") == size_before
     assert directory.search("cancio\u0301n", case_sensitive=True) == [composed]
 
 
@@ -97,12 +106,12 @@ def test_exact_delete_only(directory):
 
 @pytest.mark.parametrize("word", ["", None, 42, ["boat"]])
 def test_invalid_insert_does_not_write(directory, tmp_path, word):
-    file_path = tmp_path / "data.log"
-    before = file_path.stat().st_size if file_path.exists() else 0
+    folder = tmp_path / "data.log"
+    before = _total_size(folder) if folder.exists() else 0
     expected = ValueError if word == "" else TypeError
     with pytest.raises(expected):
         directory.insert(word)
-    after = file_path.stat().st_size if file_path.exists() else 0
+    after = _total_size(folder) if folder.exists() else 0
     assert after == before
 
 @pytest.mark.parametrize("word", ["", None, 42])
@@ -197,3 +206,53 @@ def test_index_reads_zero_records_vs_scan_reads_n(tmp_path, size):
     finally:
         indexed.close()
         sequential.close()
+
+
+def _segment_names(folder):
+    return sorted(p.name for p in folder.iterdir() if p.suffix == ".log")
+
+
+@pytest.mark.parametrize("use_index", [True, False], ids=["indexed", "sequential"])
+def test_delete_also_applies_the_merge_rule(tmp_path, use_index):
+    folder = tmp_path / "data.log"
+    # Every record is longer than 30 bytes, so each write closes a segment.
+    db = AlphabeticalDirectory(str(folder), use_index=use_index, max_segment_bytes=30)
+    db.insert("boat")
+    assert db.delete("boat") is True
+    db.insert("sail")
+    assert _segment_names(folder) == ["segment-000001-000002.log", "segment-000003.log"]
+    db.close()
+
+
+@pytest.mark.parametrize("use_index", [True, False], ids=["indexed", "sequential"])
+def test_deleted_word_stays_deleted_after_merges_and_restart(tmp_path, use_index):
+    folder = tmp_path / "data.log"
+    db = AlphabeticalDirectory(str(folder), use_index=use_index, max_segment_bytes=30)
+    for word in ("city", "a", "b", "c"):
+        db.insert(word)
+    assert db.delete("city") is True
+    db.insert("d")
+    assert _segment_names(folder) == ["segment-000001-000004.log", "segment-000005-000006.log"]
+    db.close()
+
+    reopened = AlphabeticalDirectory(str(folder), use_index=use_index, max_segment_bytes=30)
+    try:
+        assert reopened.search("city") == []
+        for word in ("a", "b", "c", "d"):
+            offset, = reopened.search(word)
+            assert reopened.storage.read(offset) == word
+    finally:
+        reopened.close()
+
+
+def test_cli_reports_errors_and_exits_with_zero_on_success(tmp_path):
+    def run(*args):
+        script = Path(__file__).with_name("bbdd.py")
+        return subprocess.run([sys.executable, str(script), *args, "--db", str(tmp_path / "data.log")],
+                              capture_output=True, text=True)
+
+    assert run("insert", "boat").returncode == 0
+    assert run("search", "BOAT").stdout.strip() == "0: boat"
+    empty = run("insert", "")
+    assert empty.returncode != 0
+    assert "word cannot be empty" in empty.stderr

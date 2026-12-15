@@ -2,7 +2,9 @@ import argparse
 import unicodedata
 
 from hash_index import HashIndex
-from storage import Storage
+from segments import SegmentedStorage
+
+DEFAULT_MAX_SEGMENT_BYTES = 1024 * 1024
 
 
 def _prepare(word):
@@ -14,8 +16,8 @@ def _prepare(word):
 
 
 class AlphabeticalDirectory:
-    def __init__(self, filename="data.log", use_index=True):
-        self.storage = Storage(filename)
+    def __init__(self, filename="data.log", use_index=True, max_segment_bytes=DEFAULT_MAX_SEGMENT_BYTES):
+        self.storage = SegmentedStorage(filename, max_segment_bytes=max_segment_bytes)
         self.index = HashIndex() if use_index else None
         if self.index is not None:
             self.index.rebuild(self.storage.records())
@@ -27,6 +29,13 @@ class AlphabeticalDirectory:
         idx.rebuild(self.storage.records())
         return idx
 
+    def _merge_after_write(self):
+        if not self.storage.merge():
+            return False
+        if self.index is not None:
+            self.index.rebuild(self.storage.records())
+        return True
+
     def insert(self, word):
         word = _prepare(word)
         existing = self._get_index().find(word, case_sensitive=True)
@@ -36,6 +45,8 @@ class AlphabeticalDirectory:
         offset = self.storage.append(word)
         if self.index is not None:
             self.index.add(word, offset)
+        if self._merge_after_write():
+            offset = self._get_index().find(word, case_sensitive=True)[0]
         return offset
 
     def search(self, word, case_sensitive=False):
@@ -50,6 +61,7 @@ class AlphabeticalDirectory:
         self.storage.append(word, deleted=True)
         if self.index is not None:
             self.index.remove(word)
+        self._merge_after_write()
         return True
 
     def close(self):
@@ -60,12 +72,15 @@ def main():
     parser = argparse.ArgumentParser(description="Lightweight persistent string database.")
     parser.add_argument("action", choices=["insert", "search", "delete"], help="Operation to perform")
     parser.add_argument("word", help="Target string")
-    parser.add_argument("--db", default="data.log", help="Database file path (default: data.log)")
+    parser.add_argument("--db", default="data.log", help="Segments folder (default: data.log)")    
     parser.add_argument("-c", "--case-sensitive", action="store_true", help="Exact match search")
     parser.add_argument("--no-cache", action="store_true", help="Disable the in-memory hash index")
+    parser.add_argument("--max-segment-bytes", type=int, default=DEFAULT_MAX_SEGMENT_BYTES,
+                        help="Maximum size of a segment in bytes (default: 1 MiB)")
     args = parser.parse_args()
 
-    db = AlphabeticalDirectory(args.db, use_index=not args.no_cache)
+    db = AlphabeticalDirectory(args.db, use_index=not args.no_cache,
+                               max_segment_bytes=args.max_segment_bytes)
     try:
         if args.action == "insert":
             print(db.insert(args.word))
@@ -80,8 +95,7 @@ def main():
     finally:
         db.close()
 
-            
-        return True
+
 if __name__ == "__main__":
     main()
 

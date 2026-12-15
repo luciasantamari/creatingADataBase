@@ -6,13 +6,6 @@ Fix costs are story points, estimated by whoever wrote the entry. **TODO (team):
 
 ## Open
 
-### TD-01 — The log is never compacted
-- **Shortcut:** every insert and delete appends a record forever; nothing removes obsolete records.
-- **Where:** `storage.py`, `Storage.append()`; `bbdd.py`, `AlphabeticalDirectory.__init__()` (rebuilds by reading the whole log).
-- **Why:** deliberate. E1 asked for an append-only log; compaction was planned for phase 2 (US-10).
-- **Interest:** the log grows with every write, not with every string. One million writes of one word take 38.5 MB, and opening the database takes 2.6 s to rebuild the index (README, section 6).
-- **Fix:** segments and merging with the generation rule, planned for E2. 8 points (US-10).
-
 ### TD-02 — An interrupted final write stops the database from opening
 - **Shortcut:** a final line cut by a power failure is detected, but not repaired.
 - **Where:** `storage.py`, `Storage.records()` and `Storage._parse_line()`.
@@ -41,13 +34,6 @@ Fix costs are story points, estimated by whoever wrote the entry. **TODO (team):
 - **Interest:** it misleads readers; our professor already asked about it in issue #20.
 - **Fix:** rename it (for example, `Database`) in one pull request together with the tests and the README. 1 point.
 
-### TD-06 — The sequential mode repeats the same scan three times
-- **Shortcut:** with `use_index=False`, `insert`, `search` and `delete` each walk `storage.records()` with their own copy of the loop.
-- **Where:** `bbdd.py`, `insert()`, `search()` and `delete()`.
-- **Why:** copied from one method to the next during the integration.
-- **Interest:** with segments, all three loops must change in the same way, and a fix in one can be forgotten in the others.
-- **Fix:** one helper that returns the active strings and their offsets, used by the three methods. 1 point.
-
 ### TD-07 — Search features nobody asked for
 - **Shortcut:** the team added case- and accent-insensitive search, with its own normalization, without a client requirement.
 - **Where:** `hash_index.py`, `normalize()` and the variant dictionary in `HashIndex`; `bbdd.py`, `search()`.
@@ -57,7 +43,7 @@ Fix costs are story points, estimated by whoever wrote the entry. **TODO (team):
 
 ### TD-10 — The whole index is rebuilt after every merge
 - **Shortcut:** when `SegmentedStorage.merge()` merges segments, `bbdd.py` rebuilds the index by reading every segment again, instead of updating only the offsets that moved.
-- **Where:** `bbdd.py`, after each write (planned in `TASKS.md`, task L1).
+- **Where:** `bbdd.py`, `AlphabeticalDirectory._merge_after_write()`.
 - **Why:** deliberate, to deliver E2 on time: a merge moves records, and a full rebuild is the simplest correct way to follow them.
 - **Interest:** the write that triggers a merge pays a full rebuild, which grows with the size of the database (2.6 s for 38.5 MB in the E1 experiment, although merged segments are much smaller).
 - **Fix:** have `merge()` return the new offset of each live record, and update only those entries in the index. 3 points.
@@ -70,6 +56,12 @@ Fix costs are story points, estimated by whoever wrote the entry. **TODO (team):
 - **Fix:** merge two sorted segments in one pass, comparing the current word of each (S10, slide 19), keeping the newer entry for a repeated word and following the same tombstone rule as `merge.py`. 3 points.
 
 ## Paid
+
+### TD-01 — The log is never compacted
+- **Paid by:** PRs #25 and #27 (segments and merging) and the E2 integration in `bbdd.py`, which merges after every write.
+
+### TD-06 — The sequential mode repeats the same scan three times
+- **Paid by:** PR #21, which moved the scan to `AlphabeticalDirectory._get_index()`.
 
 ### TD-08 — Two documents track the same status
 - **Paid by:** the pull request that rewrote `TASKS.md` for phase 2. The status now lives only in `README.md`; `TASKS.md` keeps the work split, the interfaces and the team decisions.
