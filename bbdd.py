@@ -4,7 +4,8 @@ import unicodedata
 from hash_index import HashIndex
 from segments import SegmentedStorage
 
-DEFAULT_MAX_SEGMENT_BYTES = 1024 * 1024 
+DEFAULT_MAX_SEGMENT_BYTES = 1024 * 1024
+
 
 def _prepare(word):
     if not isinstance(word, str):
@@ -47,7 +48,6 @@ class AlphabeticalDirectory:
         if self._merge_after_write():
             offset = self._get_index().find(word, case_sensitive=True)[0]
         return offset
-        
 
     def search(self, word, case_sensitive=False):
         word = _prepare(word)
@@ -61,7 +61,7 @@ class AlphabeticalDirectory:
         self.storage.append(word, deleted=True)
         if self.index is not None:
             self.index.remove(word)
-            self._merge_after_write()
+        self._merge_after_write()
         return True
 
     def close(self):
@@ -95,7 +95,7 @@ def main():
     finally:
         db.close()
 
-            
+
 if __name__ == "__main__":
     main()
 
