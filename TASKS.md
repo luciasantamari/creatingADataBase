@@ -6,6 +6,8 @@
 
 The E1 allocation is in this file at tag `v1.0`. The system requirements for phase 2 (1 MiB segments, offsets, generation rule, safe merge) are in `README.md`, section 7. This file only says who does what, in what order, and how the pieces connect.
 
+**Status on December 15:** S1–S5, H1–H3, L1–L2, T1–T3 and O1–O6 are merged into `main`. L3 is the release of `v2.0.0`.
+
 ## 1. Who does what
 
 | Person | Piece | Files |
@@ -73,7 +75,7 @@ S10 marks this part as optional, and warns that sorting changes the segment form
 
 - Each task is an issue with one person assigned, and each defect found is an issue labelled `defect` and `phase-2`.
 - Every pull request is approved on GitHub by another team member before it is merged (`CONTRIBUTING.md`).
-- Fill in the `TODO (team)` items in `README.md`: E1 velocity, roles, sprint length.
+- Keep the delivery data in `README.md`, sections 6 and 7, up to date: points, velocity and roles.
 
 ## 3. Order and dependencies
 
@@ -92,7 +94,7 @@ H1, H3 (Hugo) and T2–T3 (Miguelchi) can start now.  L3 (Lucía) goes last.
 |---|---|
 | Sat, Dec 5 | S1–S5 merged. H1 and H3 ready in their branch. |
 | Tue, Dec 8 | H2 merged. L1 and L2 merged. T3 merged. |
-| Thu, Dec 10 | T1 and T2 merged. O2–O6 merged, or left out of E2 if not ready. All `TODO (team)` items filled in. |
+| Thu, Dec 10 | T1 and T2 merged. O2–O6 merged, or left out of E2 if not ready. |
 | Fri, Dec 11 – Mon, Dec 14 | L3: release-please opens the release pull request; the team reviews it and merges it. |
 | Tue, Dec 15 | `v2.0.0` is on GitHub. |
 
