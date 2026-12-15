@@ -1,9 +1,8 @@
 import argparse
-from html import parser
 import unicodedata
 
 from hash_index import HashIndex
-from storage import Storage
+from segments import SegmentedStorage
 
 DEFAULT_MAX_SEGMENT_BYTES = 1024 * 1024 
 
