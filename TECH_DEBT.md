@@ -2,7 +2,7 @@
 
 Each entry is a shortcut we took, or found, that costs us something every time we work near it. The register travels with every tag. When an entry is paid, move it to "Paid" with the pull request that fixed it.
 
-Fix costs are story points, estimated by whoever wrote the entry. **TODO (team):** re-estimate them in planning poker.
+Fix costs are story points, estimated by whoever wrote the entry. They have not been re-estimated in planning poker yet.
 
 ## Open
 

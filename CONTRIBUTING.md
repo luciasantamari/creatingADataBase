@@ -46,7 +46,7 @@ BREAKING CHANGE: v1 logs cannot be read by v2.
 3. At least **one other team member** reviews it and approves it on GitHub. Nobody merges their own pull request without that approval. A review given outside GitHub does not count, because it leaves no record.
 4. The author merges after the approval, and deletes the branch.
 
-**TODO (team):** agree who reviews whom. Proposal: each person reviews the next one in this order, and the last reviews the first: Miguel → Lucía → Hugo → Miguelchi → Miguel.
+Suggested review order: each person reviews the next one in this order, and the last reviews the first: Miguel → Lucía → Hugo → Miguelchi → Miguel.
 
 ### What the reviewer checks
 

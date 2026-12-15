@@ -86,7 +86,7 @@ Story points are preliminary estimates and should be validated by the developmen
 | **BLOCKED** | Cannot proceed until another task or decision is completed. |
 | **OUT OF SCOPE (E1)** | Intentionally excluded from the initial delivery; not necessarily excluded from the project. |
 
-> **Important:** Status is based on the complete acceptance criteria, checked against the E2 code: 119 tests in six test files, all run by CI together with `ruff` and coverage. No pull request merged so far has a review recorded on GitHub, so under our Definition of Done no story is DONE yet.
+> **Important:** Status is based on the complete acceptance criteria, checked against the E2 code: 121 tests in six test files, all run by CI together with `ruff` and coverage. No pull request merged so far has a review recorded on GitHub, so under our Definition of Done no story is DONE yet.
 
 | ID | User Story | Priority | Story Points | Development Status | Current State |
 |---|---|---|---:|---|---|
@@ -94,9 +94,9 @@ Story points are preliminary estimates and should be validated by the developmen
 | US-02 | As a user, I want to find a stored string so that I can check whether it exists. | Must | 3 | **CRITERIA MET** | `search()` uses the hash index. `test_index_reads_zero_records_vs_scan_reads_n` shows 0 records read with the index and N without it. `-c` on the command line does the same as `case_sensitive=True`. |
 | US-03 | As a user, I want to delete a stored string so that it is no longer available. | Must | 3 | **CRITERIA MET** | `delete()` appends a deletion marker and removes the string from the index; `test_deletion_persists_after_restart` covers the restart. |
 | US-04 | As a user, I want my strings to remain available after restarting the application so that they are not lost. | Must | 5 | **CRITERIA MET** | Opening the database replays the log with `HashIndex.rebuild(storage.records())`. |
-| US-05 | As a developer, I want automated unit tests so that I can verify database operations. | Must | 3 | **CRITERIA MET** | 119 pytest tests. The database tests in `tests.py` run in both the indexed and the sequential mode. |
+| US-05 | As a developer, I want automated unit tests so that I can verify database operations. | Must | 3 | **CRITERIA MET** | 121 pytest tests. The database tests in `tests.py` run in both the indexed and the sequential mode. |
 | US-06 | As a developer, I want tests to run automatically on GitHub so that errors are detected before changes are merged. | Must | 2 | **CRITERIA MET** | `.github/workflows/tests.yml` runs every test file, `ruff` and the coverage report on every push and pull request. |
-| US-07 | As a user, I want duplicate insertions to have a predictable result so that no duplicate active strings are created. | Should | 2 | **PARTIAL** | A duplicate insert returns the existing offset and writes nothing (`test_duplicate_does_not_append`). The same holds after a restart, but only checked by hand: no test covers it yet. |
+| US-07 | As a user, I want duplicate insertions to have a predictable result so that no duplicate active strings are created. | Should | 2 | **CRITERIA MET** | A duplicate insert returns the existing offset and writes nothing (`test_duplicate_does_not_append`). The same holds after a restart (`test_duplicate_after_restart_does_not_append`). |
 | US-08 | As a user, I want invalid inputs to be handled predictably so that incorrect operations do not corrupt the database. | Should | 3 | **CRITERIA MET** | `insert`, `search` and `delete` reject non-strings (`TypeError`) and empty strings (`ValueError`) without writing; Unicode is stored in NFC. |
 | US-09 | As a user, I want the database to recover from an incomplete final record so that an interrupted write does not prevent startup. | Should | 5 | **PLANNED** | An incomplete final record is detected (`ValueError` with its offset), but not repaired: the database does not open until the line is removed by hand. |
 | US-10 | As a user, I want obsolete records to be compacted so that disk space is not unnecessarily wasted. | Could | 8 | **CRITERIA MET** | Closed segments are merged with the generation rule, which removes obsolete records; deletion markers go when the oldest segment is included (`test_merge.py`, `tests.py`). |
@@ -197,17 +197,18 @@ The Won't Have category refers to the first delivery, not necessarily the entire
 | Acceptance criteria met at `v1.0` (US-01 to US-06 and US-08) | 22 |
 | DONE under our Definition of Done (requires a recorded review) | 0 |
 
-E1 was one iteration. **TODO (team):** choose which completed figure is our velocity and write it here. With 22 points, phase 2 needs `phase 2 points ÷ 22` iterations of the same length.
+**Velocity: 22 points.** E1 was one iteration, and we count the stories whose acceptance criteria passed at `v1.0`. With the 15 points of phase 2 (section 7), that gives 15 ÷ 22 = 0.7, so one iteration.
 
 ### Roles
 
-**TODO (team):** fill in. Roles change at every delivery.
+The Scrum roles of E1 were not recorded in this repository. This is the part each person owned:
 
-| Role | E1 | E2 |
-|---|---|---|
-| Product owner | | |
-| Scrum Master | | |
-| Developers | | |
+| Person | Part in E1 |
+|---|---|
+| Miguel | `storage.py` |
+| Lucía | `hash_index.py` |
+| Hugo | Integration in `bbdd.py`, command line, CI |
+| Miguelchi | Tests |
 
 ### Experiment: log size and index rebuild time
 
@@ -246,7 +247,7 @@ Agreed by the team on December 2, 2026. The work is split by person in `TASKS.md
 
 We use **Scrum**: one product backlog ordered with MoSCoW, sprints of fixed length, and the product owner, Scrum Master and developer responsibilities, rotated at each delivery. Branches follow GitHub Flow (see `CONTRIBUTING.md`).
 
-**TODO (team):** confirm the sprint length. Proposal: one week, from class to class.
+Phase 2 was one iteration, from December 2 (work split in `TASKS.md`) to December 15 (delivery).
 
 | Question | Our answer |
 |---|---|
@@ -256,6 +257,28 @@ We use **Scrum**: one product backlog ordered with MoSCoW, sprints of fixed leng
 | Is there an external supervisor? | The professor reviews each delivery through its tag, issues and pull requests. We keep every change traceable: one issue per story, one pull request per change, and a changelog generated by release-please. |
 
 ### Delivery data
+
+**Points.** Phase 2 uses the estimates of the original backlog; it had no separate planning poker.
+
+| Story | Estimated | Acceptance criteria met |
+|---|---:|---:|
+| US-10: compaction, with segments and merging | 8 | 8 |
+| US-07: duplicate handling, carried over from E1 | 2 | 2 |
+| US-09: recovery from an incomplete write, carried over from E1 | 5 | 0 |
+| **Total** | **15** | **10** |
+
+US-09 stays open as technical debt (TD-02).
+
+**Roles.** The Scrum roles of E2 were not recorded in this repository. This is the part each person delivered:
+
+| Person | Part in E2 |
+|---|---|
+| Miguel | Segments, sorted segments, final integration and documentation |
+| Hugo | Segment merging and startup cleanup |
+| Lucía | Segments in `bbdd.py` and the release-please workflow |
+| Miguelchi | Merge tests, `ruff` and coverage in CI |
+
+**Defects.** #15 (words that do not start with a letter) and #30 (the command line hid validation errors) are fixed. A defect found while integrating, where `delete` without the index skipped the merge rule, was fixed in #32 with a regression test.
 
 From E2 on, every delivery records its estimated and completed points and its roles in this README, reports each defect as an issue labelled `defect` and `phase-2`, each requirement change as an issue labelled `requirement-change`, and keeps `TECH_DEBT.md` up to date.
 
