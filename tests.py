@@ -11,6 +11,11 @@ import pytest
 
 from bbdd import AlphabeticalDirectory
 
+def _total_size(folder):
+    """Total bytes of all segments in the database folder (data.log is now a folder)."""
+    return sum(p.stat().st_size for p in folder.iterdir()
+               if p.is_file() and p.suffix == ".log")
+
 
 @pytest.fixture(params=[True, False], ids=["indexed", "sequential"])
 def directory(tmp_path, request):
@@ -48,10 +53,10 @@ def test_multiple_words_no_bucket_assumptions(directory):
 
 def test_duplicate_does_not_append(directory, tmp_path):
     first = directory.insert("boat")
-    file_path = tmp_path / "data.log"
-    size_before = file_path.stat().st_size
+    folder = tmp_path / "data.log"
+    size_before = _total_size(folder)
     assert directory.insert("boat") == first
-    assert file_path.stat().st_size == size_before
+    assert _total_size(folder) == size_before
     assert directory.search("boat", case_sensitive=True) == [first]
 
 def test_case_insensitive_and_exact_search(directory):
@@ -77,10 +82,10 @@ def test_enye_remains_distinct(directory):
 
 def test_unicode_nfc_equivalence(directory, tmp_path):
     composed = directory.insert("canción")
-    size_before = (tmp_path / "data.log").stat().st_size
+    size_before = _total_size(tmp_path / "data.log")
     decomposed = directory.insert("cancio\u0301n")
     assert decomposed == composed
-    assert (tmp_path / "data.log").stat().st_size == size_before
+    assert _total_size(tmp_path / "data.log") == size_before
     assert directory.search("cancio\u0301n", case_sensitive=True) == [composed]
 
 
@@ -97,12 +102,12 @@ def test_exact_delete_only(directory):
 
 @pytest.mark.parametrize("word", ["", None, 42, ["boat"]])
 def test_invalid_insert_does_not_write(directory, tmp_path, word):
-    file_path = tmp_path / "data.log"
-    before = file_path.stat().st_size if file_path.exists() else 0
+    folder = tmp_path / "data.log"
+    before = _total_size(folder) if folder.exists() else 0
     expected = ValueError if word == "" else TypeError
     with pytest.raises(expected):
         directory.insert(word)
-    after = file_path.stat().st_size if file_path.exists() else 0
+    after = _total_size(folder) if folder.exists() else 0
     assert after == before
 
 @pytest.mark.parametrize("word", ["", None, 42])
