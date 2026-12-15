@@ -201,14 +201,14 @@ The Won't Have category refers to the first delivery, not necessarily the entire
 
 ### Roles
 
-The Scrum roles of E1 were not recorded in this repository. This is the part each person owned:
+We did not write the roles down during E1. These are taken from what each person did in the commits and pull requests:
 
-| Person | Part in E1 |
-|---|---|
-| Miguel | `storage.py` |
-| Lucía | `hash_index.py` |
-| Hugo | Integration in `bbdd.py`, command line, CI |
-| Miguelchi | Tests |
+| Person | Role in E1 | What the history shows |
+|---|---|---|
+| Miguel | Product owner and developer | Backlog, user stories and requirements in `README.md` and `TASKS.md`; `storage.py` |
+| Hugo | Scrum Master and developer | First prototype, CI workflow and benchmark; integration in `bbdd.py`; merged work from others |
+| Lucía | Developer | `hash_index.py` and its tests |
+| Miguelchi | Developer | Tests of the database and of the storage |
 
 ### Experiment: log size and index rebuild time
 
@@ -245,7 +245,7 @@ Agreed by the team on December 2, 2026. The work is split by person in `TASKS.md
 
 ### Methodology
 
-We use **Scrum**: one product backlog ordered with MoSCoW, sprints of fixed length, and the product owner, Scrum Master and developer responsibilities, rotated at each delivery. Branches follow GitHub Flow (see `CONTRIBUTING.md`).
+We use **Scrum**: one product backlog ordered with MoSCoW, sprints of fixed length, and the product owner, Scrum Master and developer responsibilities, which should rotate at each delivery. Branches follow GitHub Flow (see `CONTRIBUTING.md`).
 
 Phase 2 was one iteration, from December 2 (work split in `TASKS.md`) to December 15 (delivery).
 
@@ -269,14 +269,16 @@ Phase 2 was one iteration, from December 2 (work split in `TASKS.md`) to Decembe
 
 US-09 stays open as technical debt (TD-02).
 
-**Roles.** The Scrum roles of E2 were not recorded in this repository. This is the part each person delivered:
+**Roles.** Also taken from the commits and pull requests:
 
-| Person | Part in E2 |
-|---|---|
-| Miguel | Segments, sorted segments, final integration and documentation |
-| Hugo | Segment merging and startup cleanup |
-| Lucía | Segments in `bbdd.py` and the release-please workflow |
-| Miguelchi | Merge tests, `ruff` and coverage in CI |
+| Person | Role in E2 | What the history shows |
+|---|---|---|
+| Miguel | Product owner and developer | Phase 2 requirements and work split; segments, sorted segments and final integration |
+| Hugo | Scrum Master and developer | Segment merging and startup cleanup, command line; merged most of the pull requests |
+| Lucía | Developer | Segments in `bbdd.py` and the release-please workflow |
+| Miguelchi | Developer | Merge tests, `ruff` and coverage in CI |
+
+The product owner and the Scrum Master did not change between E1 and E2. They must rotate in E3.
 
 **Defects.** #15 (words that do not start with a letter) and #30 (the command line hid validation errors) are fixed. A defect found while integrating, where `delete` without the index skipped the merge rule, was fixed in #32 with a regression test.
 
