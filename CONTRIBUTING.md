@@ -76,7 +76,8 @@ Use "Request changes" if there is any blocking comment.
 ## Before you push
 
 ```bash
-python -m pytest -v tests.py test_storage.py test_hash_index.py
+python -m ruff check --select E4,E9,F .
+python -m pytest -v -o "python_files=tests.py test_*.py"
 ```
 
 Do not commit generated files: logs (`*.log`), `__pycache__/`, `.pytest_cache/` and `.venv/` are in `.gitignore`.

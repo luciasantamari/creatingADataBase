@@ -18,14 +18,14 @@ The **first iteration** was an alphabetical directory with 26 in-memory buckets 
 
 ## 2. Usage
 
-The database is a Python class. There is no command-line interface yet.
+The database is a Python class, with a small command-line interface on top.
 
 ```python
 from bbdd import AlphabeticalDirectory
 
-db = AlphabeticalDirectory("data.log")   # creates the file on the first write
+db = AlphabeticalDirectory("data.log")   # data.log is a folder of segment files
 
-offset = db.insert("canción")            # byte offset of the record in data.log
+offset = db.insert("canción")            # packed offset of the record (section 7)
 db.insert("Boat")
 db.insert("boat")
 
@@ -41,8 +41,8 @@ db.close()
 
 | Method | Returns | Notes |
 |---|---|---|
-| `AlphabeticalDirectory(filename="data.log", use_index=True)` | — | Rebuilds the index by reading the whole log. With `use_index=False` there is no index and every operation scans the log (O(n)), to compare with the indexed mode (O(1)). |
-| `insert(word)` | `int` | Byte offset of the record. Inserting a string that is already stored writes nothing and returns its existing offset. |
+| `AlphabeticalDirectory(filename="data.log", use_index=True, max_segment_bytes=1048576)` | — | `filename` is the folder that holds the segments. Rebuilds the index by reading every segment. With `use_index=False` there is no index and every operation scans the log (O(n)), to compare with the indexed mode (O(1)). |
+| `insert(word)` | `int` | Offset of the record, which packs the segment number and the byte offset inside it. A merge can change it later; `search()` returns the current one. Inserting a string that is already stored writes nothing and returns its existing offset. |
 | `search(word, case_sensitive=False)` | `list[int]` | Offsets of every matching string, lowest first, or `[]`. By default case and accents are ignored, but `ñ` is not: `search("ano")` does not find `"año"`. |
 | `delete(word)` | `bool` | `True` if the exact string was stored and a deletion marker was appended. `False` otherwise, and nothing is written. |
 | `close()` | `None` | Currently does nothing: every write opens and closes the file. |
@@ -54,7 +54,19 @@ db.close()
 - A non-string raises `TypeError`. An empty string raises `ValueError`. Neither writes anything.
 - A malformed record in the log, such as a final line cut by a power failure, raises `ValueError` with its byte offset when the database opens (with `use_index=False`, at the first operation that reads it). The database does not repair it (see US-09 and `TECH_DEBT.md`).
 
-**File format:** one JSON object per line, in UTF-8: `{"word": "boat", "deleted": false}`. A deletion appends `{"word": "boat", "deleted": true}`; earlier lines are never changed.
+**Command line:**
+
+```bash
+python bbdd.py insert "Boat"
+python bbdd.py search boat              # ignores case and accents
+python bbdd.py search Boat -c           # exact match
+python bbdd.py delete Boat
+python bbdd.py search boat --no-cache   # without the index
+```
+
+`--db` chooses the folder and `--max-segment-bytes` the segment size. Errors are printed and the exit code is not 0.
+
+**File format:** a folder of segment files (section 7), each with one JSON object per line, in UTF-8: `{"word": "boat", "deleted": false}`. A deletion appends `{"word": "boat", "deleted": true}`; closed segments are never edited, only replaced by a merged one. A v1 `data.log` file cannot be opened by v2: the path must be a folder.
 
 ## 3. Product Backlog
 
@@ -74,20 +86,20 @@ Story points are preliminary estimates and should be validated by the developmen
 | **BLOCKED** | Cannot proceed until another task or decision is completed. |
 | **OUT OF SCOPE (E1)** | Intentionally excluded from the initial delivery; not necessarily excluded from the project. |
 
-> **Important:** Status is based on the complete acceptance criteria, checked against tag `v1.0` (`ffdb205`): 86 tests in `tests.py`, `test_storage.py` and `test_hash_index.py`, all run by CI. No pull request merged so far has a review recorded on GitHub, so under our Definition of Done no story is DONE yet.
+> **Important:** Status is based on the complete acceptance criteria, checked against the E2 code: 119 tests in six test files, all run by CI together with `ruff` and coverage. No pull request merged so far has a review recorded on GitHub, so under our Definition of Done no story is DONE yet.
 
 | ID | User Story | Priority | Story Points | Development Status | Current State |
 |---|---|---|---:|---|---|
 | US-01 | As a user, I want to store a string so that I can access it later. | Must | 3 | **CRITERIA MET** | `insert()` appends a record with `Storage.append()`, adds its offset to the index and returns it. |
-| US-02 | As a user, I want to find a stored string so that I can check whether it exists. | Must | 3 | **CRITERIA MET** | `search()` uses the hash index. `test_index_reads_zero_records_vs_scan_reads_n` shows 0 records read with the index and N without it. There is no `-c` command-line flag yet; `case_sensitive=True` does the same. |
+| US-02 | As a user, I want to find a stored string so that I can check whether it exists. | Must | 3 | **CRITERIA MET** | `search()` uses the hash index. `test_index_reads_zero_records_vs_scan_reads_n` shows 0 records read with the index and N without it. `-c` on the command line does the same as `case_sensitive=True`. |
 | US-03 | As a user, I want to delete a stored string so that it is no longer available. | Must | 3 | **CRITERIA MET** | `delete()` appends a deletion marker and removes the string from the index; `test_deletion_persists_after_restart` covers the restart. |
 | US-04 | As a user, I want my strings to remain available after restarting the application so that they are not lost. | Must | 5 | **CRITERIA MET** | Opening the database replays the log with `HashIndex.rebuild(storage.records())`. |
-| US-05 | As a developer, I want automated unit tests so that I can verify database operations. | Must | 3 | **CRITERIA MET** | 86 pytest tests. The database tests in `tests.py` run in both the indexed and the sequential mode. |
-| US-06 | As a developer, I want tests to run automatically on GitHub so that errors are detected before changes are merged. | Must | 2 | **CRITERIA MET** | `.github/workflows/tests.yml` runs the three test files on every push and pull request. |
+| US-05 | As a developer, I want automated unit tests so that I can verify database operations. | Must | 3 | **CRITERIA MET** | 119 pytest tests. The database tests in `tests.py` run in both the indexed and the sequential mode. |
+| US-06 | As a developer, I want tests to run automatically on GitHub so that errors are detected before changes are merged. | Must | 2 | **CRITERIA MET** | `.github/workflows/tests.yml` runs every test file, `ruff` and the coverage report on every push and pull request. |
 | US-07 | As a user, I want duplicate insertions to have a predictable result so that no duplicate active strings are created. | Should | 2 | **PARTIAL** | A duplicate insert returns the existing offset and writes nothing (`test_duplicate_does_not_append`). The same holds after a restart, but only checked by hand: no test covers it yet. |
 | US-08 | As a user, I want invalid inputs to be handled predictably so that incorrect operations do not corrupt the database. | Should | 3 | **CRITERIA MET** | `insert`, `search` and `delete` reject non-strings (`TypeError`) and empty strings (`ValueError`) without writing; Unicode is stored in NFC. |
 | US-09 | As a user, I want the database to recover from an incomplete final record so that an interrupted write does not prevent startup. | Should | 5 | **PLANNED** | An incomplete final record is detected (`ValueError` with its offset), but not repaired: the database does not open until the line is removed by hand. |
-| US-10 | As a user, I want obsolete records to be compacted so that disk space is not unnecessarily wasted. | Could | 8 | **PLANNED** | Part of phase 2: segments and merging (section 7). |
+| US-10 | As a user, I want obsolete records to be compacted so that disk space is not unnecessarily wasted. | Could | 8 | **CRITERIA MET** | Closed segments are merged with the generation rule, which removes obsolete records; deletion markers go when the oldest segment is included (`test_merge.py`, `tests.py`). |
 | US-11 | As a user, I want an ordered index using a B+ tree so that I can efficiently search strings within a range. | Won't (E1) | 13 | **OUT OF SCOPE (E1)** | An in-memory hash index is planned first. |
 | US-12 | As a user, I want to execute SQL-like queries so that I can interact with the database using a query language. | Won't (E1) | 13 | **OUT OF SCOPE (E1)** | Not included in the initial delivery. |
 
@@ -262,11 +274,11 @@ A user story is complete when:
 
 - **Programming language:** Python 3.
 - **Stored data:** Text strings only in the current scope.
-- **Storage:** Local append-only file (`data.log`, JSON Lines, opened in binary mode so offsets are byte positions).
-- **Indexing:** In-memory dictionary keyed by the normalized string (lowercase, accents removed, `ñ` kept), mapping each exact string to its byte offset.
+- **Storage:** Local folder of append-only segments of 1 MiB (JSON Lines, opened in binary mode so offsets are byte positions).
+- **Indexing:** In-memory dictionary keyed by the normalized string (lowercase, accents removed, `ñ` kept), mapping each exact string to its packed offset.
 - **Testing:** pytest.
 - **Version control:** Git and GitHub.
-- **Continuous integration:** GitHub Actions (Python 3.12, runs the three test files on every push and pull request).
-- **External dependencies:** Only Python's standard library in the database code; pytest for the tests.
+- **Continuous integration:** GitHub Actions (Python 3.12, runs `ruff`, every test file and the coverage report on every push and pull request); release-please publishes the versions.
+- **External dependencies:** Only Python's standard library in the database code; pytest, pytest-cov and ruff for the checks.
 
 This is an educational project. Simplicity, correctness, maintainability, and measured performance take priority over unnecessary features.
